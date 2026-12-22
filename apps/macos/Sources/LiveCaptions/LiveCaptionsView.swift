@@ -230,24 +230,34 @@ struct LiveCaptionsView: View {
     // MARK: - Индикатор входа
 
     private var levelMeter: some View {
-        HStack(spacing: Theme.Space.sm) {
-            Text("Microphone")
-                .font(Theme.Text.bodySmall)
-                .foregroundStyle(Theme.textTertiary)
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.surfaceElevated)
-                    Capsule()
-                        .fill(capture.inputLevel > 0.9 ? Theme.warning : Theme.accent)
-                        .frame(width: geometry.size.width * capture.inputLevel)
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            VStack(spacing: Theme.Space.xs) {
+                channelMeter("Microphone", level: capture.inputLevel, missing: capture.missingBuffers(.mic))
+                if capture.systemAudioAvailable {
+                    channelMeter("System audio", level: capture.systemLevel, missing: capture.missingBuffers(.system))
                 }
             }
-            .frame(height: 6)
-            .animation(.linear(duration: 0.1), value: capture.inputLevel)
         }
         .padding(.horizontal, Theme.Space.md)
         .padding(.bottom, Theme.Space.sm)
         .opacity(isLive ? 1 : 0.35)
+    }
+
+    private func channelMeter(_ name: LocalizedStringKey, level: Double, missing: Bool) -> some View {
+        HStack(spacing: Theme.Space.sm) {
+            Text(name)
+                .foregroundStyle(Theme.textTertiary)
+            if missing {
+                Label("No audio buffers", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Theme.warning)
+                Spacer()
+            } else {
+                ProgressView(value: level)
+                    .tint(level > 0.9 ? Theme.warning : Theme.accent)
+                    .accessibilityLabel(Text(name))
+            }
+        }
+        .font(Theme.Text.bodySmall)
     }
 
     // MARK: - Строка состояния

@@ -28,9 +28,9 @@ struct SttSettingsSection: View {
 
             SettingsRow(
                 title: String(localized: "Post-call model"),
-                caption: String(localized: "Runs after the meeting with no latency budget, so it can be larger and slower. Downloaded on first rebuild.")
+                caption: String(localized: "Rebuild uses an installed Whisper model. No automatic download.")
             ) {
-                Text(WhisperModelId.largeV3Turbo.displayName)
+                Text(WhisperModelId.auto.displayName)
                     .font(Theme.Text.body)
                     .foregroundStyle(Theme.textSecondary)
             }
@@ -431,8 +431,7 @@ struct AudioRetentionSection: View {
         } message: {
             Text(
                 String(
-                    localized:
-                    "The audio cannot be restored. Transcripts, edits and artifacts are untouched."
+                    localized: "The audio cannot be restored. Transcripts, edits and artifacts are untouched."
                 )
             )
         }

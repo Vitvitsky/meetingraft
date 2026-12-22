@@ -48,6 +48,11 @@ final class AudioCaptureCoordinator {
         CaptureReadiness.of(microphone: microphonePermission, systemAudio: systemAudioStatus)
     }
 
+    private(set) var systemLevel: Double = 0
+    private var lastMicBuffer: UInt64?
+    private var lastSystemBuffer: UInt64?
+    private var starting = false
+    private let allowMock: Bool
     private let core: MeetingCore
     private let microphone: any AudioTapping
     private let systemAudio: any AudioTapping
@@ -78,6 +83,7 @@ final class AudioCaptureCoordinator {
         microphone: any AudioTapping = MicrophoneCapture(),
         systemAudio: any AudioTapping = SystemAudioCapture(),
         clock: HostClock = .system,
+        allowMock: Bool = false,
         requestMicrophonePermission: @escaping @Sendable () async -> Bool = {
             await AudioPermissions.requestMicrophone()
         },
@@ -89,6 +95,7 @@ final class AudioCaptureCoordinator {
         self.microphone = microphone
         self.systemAudio = systemAudio
         self.clock = clock
+        self.allowMock = allowMock
         self.requestMicrophonePermission = requestMicrophonePermission
         self.readMicrophonePermission = readMicrophonePermission
         microphonePermission = readMicrophonePermission()
@@ -98,6 +105,7 @@ final class AudioCaptureCoordinator {
         microphone = MicrophoneCapture()
         systemAudio = SystemAudioCapture()
         clock = .system
+        allowMock = false
         requestMicrophonePermission = { await AudioPermissions.requestMicrophone() }
         readMicrophonePermission = { AudioPermissions.microphonePermission() }
         microphonePermission = AudioPermissions.microphonePermission()
@@ -151,6 +159,9 @@ final class AudioCaptureCoordinator {
 
     /// Старт recording: permission → Rust session → taps.
     func startRecording() async {
+        guard !isRecording, !starting else { return }
+        starting = true
+        defer { starting = false }
         lastError = nil
         lastErrorIsMicrophone = false
         chunkCount = 0
@@ -188,12 +199,21 @@ final class AudioCaptureCoordinator {
         timer.step("system_prepare")
 
         let id = UUID().uuidString
-        let err = core.startRecording(sessionId: id, title: MeetingTitle.forNewMeeting())
+        let title = MeetingTitle.forNewMeeting()
+        let err = allowMock
+            ? core.startRecording(sessionId: id, title: title)
+            : core.startVerifiedRecording(sessionId: id, title: title)
+        if err == "whisper_unavailable" {
+            lastError = String(localized: "Whisper unavailable. Check the model in Settings.")
+            return
+        }
         guard err.isEmpty else {
             lastError = err
             return
         }
         sessionId = id
+        lastMicBuffer = nil
+        lastSystemBuffer = nil
         micPipeline.reset()
         systemPipeline.reset()
         micStartOffsetMs = nil
@@ -216,6 +236,7 @@ final class AudioCaptureCoordinator {
         do {
             try microphone.start { [weak self] samples, hostTime in
                 Task { @MainActor in
+                    guard self?.sessionId == id else { return }
                     self?.ingest(samples: samples, hostTime: hostTime, channel: .mic)
                 }
             }
@@ -238,6 +259,7 @@ final class AudioCaptureCoordinator {
             do {
                 try systemAudio.start { [weak self] samples, hostTime in
                     Task { @MainActor in
+                        guard self?.sessionId == id else { return }
                         self?.ingest(samples: samples, hostTime: hostTime, channel: .system)
                     }
                 }
@@ -275,6 +297,7 @@ final class AudioCaptureCoordinator {
         isRecording = false
         sttBackend = "idle"
         inputLevel = 0
+        systemLevel = 0
     }
 
     /// Live STT events с того же MeetingCore, что и ingest.
@@ -298,11 +321,27 @@ final class AudioCaptureCoordinator {
     /// Опорный уровень: обычная речь около этого значения RMS.
     private static let levelReference = 0.15
 
-    private func updateLevel(samples: [Float]) {
+    /// Тишина даёт нулевой уровень, но буферы продолжают приходить.
+    func missingBuffers(_ channel: FfiAudioChannel, at tick: UInt64? = nil) -> Bool {
+        guard isRecording, channel == .mic || systemAudioAvailable else { return false }
+        let last = channel == .mic ? lastMicBuffer : lastSystemBuffer
+        let start = channel == .mic ? micStartedAt : systemStartedAt
+        guard let since = last ?? start else { return false }
+        return clock.elapsedMs(from: since, to: tick ?? clock.now()) >= 3000
+    }
+
+    private func updateLevel(samples: [Float], channel: FfiAudioChannel) {
         let sum = samples.reduce(0.0) { $0 + Double($1) * Double($1) }
         let rms = (sum / Double(samples.count)).squareRoot()
         let normalized = min(1, rms / Self.levelReference)
-        inputLevel += (normalized - inputLevel) * Self.levelSmoothing
+        switch channel {
+        case .mic:
+            lastMicBuffer = clock.now()
+            inputLevel += (normalized - inputLevel) * Self.levelSmoothing
+        case .system:
+            lastSystemBuffer = clock.now()
+            systemLevel += (normalized - systemLevel) * Self.levelSmoothing
+        }
     }
 
     /// Имя канала для журнала — то же, каким его знает ядро.
@@ -359,9 +398,7 @@ final class AudioCaptureCoordinator {
     private func ingest(samples: [Float], hostTime: UInt64, channel: FfiAudioChannel) {
         guard isRecording, sessionId != nil, !samples.isEmpty else { return }
         anchorIfNeeded(channel: channel, hostTime: hostTime)
-        if channel == .mic {
-            updateLevel(samples: samples)
-        }
+        updateLevel(samples: samples, channel: channel)
         let chunks: [AudioChunk] = switch channel {
         case .mic:
             micPipeline.push(samples: samples)

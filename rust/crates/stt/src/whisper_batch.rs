@@ -28,6 +28,7 @@ const NO_SPEECH_PROB_MAX: f32 = 0.6;
 
 pub struct WhisperBatchTranscriber {
     ctx: WhisperContext,
+    model_file: String,
     policy: LanguagePolicy,
     initial_prompt: String,
 }
@@ -52,9 +53,19 @@ impl WhisperBatchTranscriber {
         .map_err(|error| BatchTranscribeError::ModelLoad(error.to_string()))?;
         Ok(Self {
             ctx,
+            model_file: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
             policy,
             initial_prompt: String::new(),
         })
+    }
+
+    /// Фактически открытая модель, без пути к каталогу пользователя.
+    pub fn model_file(&self) -> &str {
+        &self.model_file
     }
 
     /// Термины глоссария для смещения декодирования.

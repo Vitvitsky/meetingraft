@@ -76,6 +76,44 @@ final class AudioCaptureCoordinatorTests: XCTestCase {
         return MeetingCore.withDataRoot(dataRoot: root.path)
     }
 
+    func testMissingModelDoesNotStartTapsOrCreateMeeting() async {
+        let mic = FakeTap()
+        let system = FakeTap()
+        let core = makeCore()
+        let capture = AudioCaptureCoordinator(
+            core: core, microphone: mic, systemAudio: system,
+            requestMicrophonePermission: { true }
+        )
+        await capture.startRecording()
+        XCTAssertFalse(capture.isRecording)
+        XCTAssertNotNil(capture.lastError)
+        XCTAssertTrue(core.listMeetings().isEmpty)
+        XCTAssertEqual(mic.startCalls + system.startCalls, 0)
+    }
+
+    func testMetersAreIndependentAndSilenceIsNotMissingAudio() async {
+        let mic = FakeTap()
+        let system = FakeTap()
+        let capture = makeCoordinator(microphone: mic, systemAudio: system)
+        await capture.startRecording()
+        XCTAssertTrue(capture.missingBuffers(.system, at: hostTime(atMs: 3001)))
+        system.emit(Array(repeating: 0.2, count: 1600), hostTime: anchorTicks)
+        await waitForChunks(capture)
+        XCTAssertGreaterThan(capture.systemLevel, 0)
+        XCTAssertEqual(capture.inputLevel, 0)
+        mic.emit(Array(repeating: 0, count: 1600), hostTime: anchorTicks)
+        for _ in 0 ..< 50 where capture.chunkCount < 2 {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(capture.chunkCount, 2)
+        XCTAssertFalse(capture.missingBuffers(.mic, at: hostTime(atMs: 2999)))
+        XCTAssertTrue(capture.missingBuffers(.mic, at: hostTime(atMs: 3000)))
+        XCTAssertEqual(capture.inputLevel, 0)
+        capture.stopRecording()
+        XCTAssertEqual(capture.systemLevel, 0)
+        XCTAssertFalse(capture.missingBuffers(.system, at: hostTime(atMs: 5000)))
+    }
+
     private func makeCoordinator(
         microphone: FakeTap,
         systemAudio: FakeTap,
@@ -91,6 +129,7 @@ final class AudioCaptureCoordinatorTests: XCTestCase {
             microphone: microphone,
             systemAudio: systemAudio,
             clock: HostClock(numerator: 1, denominator: 1, now: { anchorTicks }),
+            allowMock: true,
             requestMicrophonePermission: { granted },
             readMicrophonePermission: permission
         )
