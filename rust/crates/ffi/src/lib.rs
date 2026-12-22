@@ -436,7 +436,6 @@ struct MeetingCoreInner {
     /// Отдельный путь диктовки: не встреча, в базу и историю не пишется.
     dictation: Option<DictationState>,
     dictation_backend: String,
-    pending_dictation_text: String,
     /// Модель для post-call прохода; отдельная от live, скачивается по
     /// требованию при первом пересборе.
     post_call_whisper_model: String,
@@ -458,6 +457,34 @@ struct DictationState {
     glossary: GlossaryEngine,
     finals: Vec<String>,
     partial: String,
+}
+
+impl DictationState {
+    fn apply_events(&mut self, events: Vec<domain::CaptionEvent>) {
+        for mut event in events {
+            event.text = self.glossary.normalize_caption(&event.text);
+            match event.phase {
+                CaptionPhase::Partial => self.partial = event.text,
+                CaptionPhase::Final => {
+                    if !event.text.trim().is_empty() {
+                        self.finals.push(event.text);
+                    }
+                    self.partial.clear();
+                }
+            }
+        }
+    }
+
+    fn text(&self) -> String {
+        let mut text = self.finals.join(" ");
+        if !self.partial.is_empty() {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(&self.partial);
+        }
+        text
+    }
 }
 
 /// Заметка для Swift.
@@ -1305,7 +1332,6 @@ fn core_with_spawner(
             preferred_whisper_model: "auto".to_string(),
             dictation: None,
             dictation_backend: "idle".to_string(),
-            pending_dictation_text: String::new(),
             post_call_whisper_model: "large-v3-turbo".to_string(),
             post_call_recognizer: PostCallRecognizer::default(),
             artifact_dedup_threshold: None,
@@ -3413,23 +3439,9 @@ impl MeetingCore {
 
     /// Новая заметка; возвращает id.
     pub fn create_note(&self, title: String, body: String) -> String {
-        let root = {
-            let guard = self.inner.lock().expect("meeting core poisoned");
-            guard.data_root.clone()
-        };
         let id = Uuid::new_v4().to_string();
-        let now = now_ms();
-        let note = Note {
-            id: id.clone(),
-            title,
-            body_markdown: body,
-            created_at_ms: now,
-            updated_at_ms: now,
-        };
-        match AudioManifestStore::open(root).and_then(|mut store| store.save_note(&note)) {
-            Ok(()) => id,
-            Err(err) => err.to_string(),
-        }
+        let error = self.save_note(id.clone(), title, body);
+        if error.is_empty() { id } else { error }
     }
 
     /// Обновить заметку. Пустой id создаёт новую; пустая строка — успех.
@@ -3529,34 +3541,18 @@ impl MeetingCore {
             return "dictation not started".to_string();
         };
         let events = state.pipeline.push_pcm_bytes(&pcm, sample_rate);
-        let mut text = String::new();
-        for mut event in events {
-            event.text = state.glossary.normalize_caption(&event.text);
-            match event.phase {
-                CaptionPhase::Partial => state.partial = event.text,
-                CaptionPhase::Final => {
-                    if !event.text.trim().is_empty() {
-                        state.finals.push(event.text);
-                    }
-                    state.partial.clear();
-                }
-            }
-        }
-        text.push_str(&state.finals.join(" "));
-        if !state.partial.is_empty() {
-            if !text.is_empty() {
-                text.push(' ');
-            }
-            text.push_str(&state.partial);
-        }
-        guard.pending_dictation_text = text;
+        state.apply_events(events);
         String::new()
     }
 
     /// Текущий накопленный текст (финальные фразы + частичная).
     pub fn dictation_text(&self) -> String {
         let guard = self.inner.lock().expect("meeting core poisoned");
-        guard.pending_dictation_text.clone()
+        guard
+            .dictation
+            .as_ref()
+            .map(DictationState::text)
+            .unwrap_or_default()
     }
 
     /// Остановить диктовку и вернуть итог. Пустой текст при тишине —
@@ -3570,26 +3566,16 @@ impl MeetingCore {
             };
         };
         let flushed = state.pipeline.flush();
-        for mut event in flushed {
-            event.text = state.glossary.normalize_caption(&event.text);
-            match event.phase {
-                CaptionPhase::Partial => state.partial = event.text,
-                CaptionPhase::Final => {
-                    if !event.text.trim().is_empty() {
-                        state.finals.push(event.text);
-                    }
-                    state.partial.clear();
-                }
-            }
-        }
-        let mut text = state.finals.join(" ");
-        if text.trim().is_empty() && !state.partial.trim().is_empty() {
-            text = state.partial;
-        }
+        state.apply_events(flushed);
+        let joined = state.finals.join(" ");
+        let text = if joined.trim().is_empty() {
+            state.partial.trim().to_string()
+        } else {
+            joined.trim().to_string()
+        };
         guard.dictation_backend = "idle".to_string();
-        guard.pending_dictation_text.clear();
         FfiDictationResult {
-            text: text.trim().to_string(),
+            text,
             error: String::new(),
         }
     }
@@ -3598,7 +3584,6 @@ impl MeetingCore {
         let mut guard = self.inner.lock().expect("meeting core poisoned");
         guard.dictation = None;
         guard.dictation_backend = "idle".to_string();
-        guard.pending_dictation_text.clear();
     }
 }
 

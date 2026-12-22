@@ -104,8 +104,8 @@ final class MeetingDetector {
     func refresh() {
         let running = runningBundleIds()
         let readingMicrophone = activeInputBundleIDs()
-        let micKnown = meetingApp(bundleIds: readingMicrophone)
-        detected = MeetingApp.firstRunning(bundleIds: running) ?? micKnown
+        detected = MeetingApp.firstRunning(bundleIds: running)
+            ?? MeetingApp.firstRunning(bundleIds: readingMicrophone)
         if detected != nil {
             microphoneInUseBy = nil
             return
@@ -113,9 +113,5 @@ final class MeetingDetector {
         microphoneInUseBy = readingMicrophone.compactMap { bundleID in
             runningAppName(bundleID) ?? bundleID
         }.first
-    }
-
-    private func meetingApp(bundleIds: [String]) -> MeetingApp? {
-        bundleIds.lazy.compactMap(MeetingApp.named(bundleId:)).first
     }
 }

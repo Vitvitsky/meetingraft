@@ -11,11 +11,7 @@ enum MicrophoneActivity {
     /// Bundle id процессов, которые сейчас читают микрофон.
     static func activeInputBundleIDs(excludingPID: pid_t = getpid()) -> [String] {
         let system = AudioObjectID(kAudioObjectSystemObject)
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyProcessObjectList,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
+        var address = propertyAddress(kAudioHardwarePropertyProcessObjectList)
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr else {
             return []
@@ -31,33 +27,21 @@ enum MicrophoneActivity {
         for object in objects {
             var running: UInt32 = 0
             var runningSize = UInt32(MemoryLayout<UInt32>.size)
-            var runningAddress = AudioObjectPropertyAddress(
-                mSelector: kAudioProcessPropertyIsRunningInput,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            )
+            var runningAddress = propertyAddress(kAudioProcessPropertyIsRunningInput)
             guard AudioObjectGetPropertyData(object, &runningAddress, 0, nil, &runningSize, &running)
                 == noErr, running != 0
             else { continue }
 
             var pid: pid_t = 0
             var pidSize = UInt32(MemoryLayout<pid_t>.size)
-            var pidAddress = AudioObjectPropertyAddress(
-                mSelector: kAudioProcessPropertyPID,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            )
+            var pidAddress = propertyAddress(kAudioProcessPropertyPID)
             guard AudioObjectGetPropertyData(object, &pidAddress, 0, nil, &pidSize, &pid) == noErr
             else { continue }
             if pid == excludingPID { continue }
 
             var bundleRef: Unmanaged<CFString>?
             var bundleSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-            var bundleAddress = AudioObjectPropertyAddress(
-                mSelector: kAudioProcessPropertyBundleID,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            )
+            var bundleAddress = propertyAddress(kAudioProcessPropertyBundleID)
             guard AudioObjectGetPropertyData(object, &bundleAddress, 0, nil, &bundleSize, &bundleRef)
                 == noErr, let bundleRef
             else { continue }
@@ -67,6 +51,16 @@ enum MicrophoneActivity {
             }
         }
         return result
+    }
+
+    private static func propertyAddress(_ selector: AudioObjectPropertySelector)
+        -> AudioObjectPropertyAddress
+    {
+        AudioObjectPropertyAddress(
+            mSelector: selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
     }
 
     /// Имя приложения по bundle id для показа человеку.

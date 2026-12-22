@@ -60,11 +60,7 @@ struct AudioChunkPipeline {
         while pending.count >= framesPerChunk {
             let slice = Array(pending.prefix(framesPerChunk))
             pending.removeFirst(framesPerChunk)
-            out.append(AudioChunk(
-                data: Self.encodeInt16LE(slice),
-                startFrame: nextFrame,
-                startOffsetMs: startOffsetMs
-            ))
+            out.append(chunk(from: slice))
             nextFrame += UInt64(framesPerChunk)
         }
         return out
@@ -75,13 +71,9 @@ struct AudioChunkPipeline {
         guard !pending.isEmpty else { return [] }
         let slice = pending
         pending.removeAll(keepingCapacity: true)
-        let chunk = AudioChunk(
-            data: Self.encodeInt16LE(slice),
-            startFrame: nextFrame,
-            startOffsetMs: startOffsetMs
-        )
+        let last = chunk(from: slice)
         nextFrame += UInt64(slice.count)
-        return [chunk]
+        return [last]
     }
 
     /// Сбросить хвост, счётчик кадров и привязку (новая запись).
@@ -89,6 +81,14 @@ struct AudioChunkPipeline {
         pending.removeAll(keepingCapacity: true)
         nextFrame = 0
         startOffsetMs = 0
+    }
+
+    private func chunk(from slice: [Float]) -> AudioChunk {
+        AudioChunk(
+            data: Self.encodeInt16LE(slice),
+            startFrame: nextFrame,
+            startOffsetMs: startOffsetMs
+        )
     }
 
     static func encodeInt16LE(_ samples: [Float]) -> Data {
