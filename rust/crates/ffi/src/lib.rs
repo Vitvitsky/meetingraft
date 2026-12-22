@@ -1262,12 +1262,70 @@ fn core_with_spawner(
             llm_base_url: String::new(),
             llm_provider_id: String::new(),
             preferred_whisper_model: "auto".to_string(),
-            post_call_whisper_model: "large-v3-turbo".to_string(),
+            post_call_whisper_model: "auto".to_string(),
             post_call_recognizer: PostCallRecognizer::default(),
             artifact_dedup_threshold: None,
         }),
         jobs: RebuildJobs::new(spawner),
     })
+}
+
+fn open_recording(
+    core: &MeetingCore,
+    session_id: String,
+    title: String,
+    require_whisper: bool,
+) -> String {
+    let mut guard = core.inner.lock().expect("meeting core poisoned");
+    // Поверх идущей записи новую не начинаем. Подмена store уронила бы
+    // прежний вместе с накопителем (до 2 с на канал) и с незакрытой
+    // сессией: аудио пропало бы молча, а встреча осталась бы навсегда
+    // без `ended_at_ms`. Отказ виден в Swift через `lastError`, и при
+    // нём идущая запись продолжается — терять нечего.
+    //
+    // Заблокировать это навсегда отказ не может: `stop_recording`
+    // сбрасывает `store` в `None` безусловно, даже когда закрытие
+    // сессии вернуло ошибку.
+    if guard.store.is_some() {
+        return "recording already in progress: stop it first".to_string();
+    }
+    let root = guard.data_root.clone();
+    match AudioManifestStore::open(&root) {
+        Ok(mut store) => {
+            let terms = match store.list_glossary_terms() {
+                Ok(terms) => active_terms(&terms, Some(&session_id)),
+                Err(error) => return error.to_string(),
+            };
+            let glossary = GlossaryEngine::from_terms(terms);
+            let policy = guard.language_policy.clone();
+            let preferred = guard.preferred_whisper_model.clone();
+            let mut pipeline = LiveCaptionPipeline::from_data_root(&root, policy, Some(&preferred));
+            if require_whisper && pipeline.backend() != SttBackendKind::Whisper {
+                return "whisper_unavailable".into();
+            }
+            if let Err(err) = store.begin_session(&session_id, now_ms(), &title) {
+                return err.to_string();
+            }
+            if pipeline.backend() == SttBackendKind::Whisper {
+                pipeline.set_initial_prompt(&glossary.build_whisper_prompt(800));
+            }
+            guard.stt_backend = match pipeline.backend() {
+                SttBackendKind::Mock => "mock".to_string(),
+                SttBackendKind::Whisper => "whisper".to_string(),
+            };
+            guard.store = Some(store);
+            guard.recording_session_id = Some(session_id);
+            guard.stt = Some(pipeline);
+            guard.glossary = glossary;
+            guard.mixer.reset();
+            core.jobs.set_recording(true);
+            guard.pending_live_captions.clear();
+            guard.pending_translations.clear();
+            guard.host_translation_queue.clear();
+            String::new()
+        }
+        Err(err) => err.to_string(),
+    }
 }
 
 #[uniffi::export]
@@ -2717,7 +2775,7 @@ impl MeetingCore {
             .collect()
     }
 
-    /// Модель post-call прохода (`large-v3-turbo` по умолчанию).
+    /// Модель post-call прохода (по умолчанию выбирается из установленных).
     pub fn set_post_call_whisper_model(&self, model_id: String) {
         let mut guard = self.inner.lock().expect("meeting core poisoned");
         guard.post_call_whisper_model = model_id;
@@ -3122,54 +3180,12 @@ impl MeetingCore {
     /// `title` формирует Swift: формат даты локале-зависим и не должен
     /// уезжать в ядро. Пустая строка допустима.
     pub fn start_recording(&self, session_id: String, title: String) -> String {
-        let mut guard = self.inner.lock().expect("meeting core poisoned");
-        // Поверх идущей записи новую не начинаем. Подмена store уронила бы
-        // прежний вместе с накопителем (до 2 с на канал) и с незакрытой
-        // сессией: аудио пропало бы молча, а встреча осталась бы навсегда
-        // без `ended_at_ms`. Отказ виден в Swift через `lastError`, и при
-        // нём идущая запись продолжается — терять нечего.
-        //
-        // Заблокировать это навсегда отказ не может: `stop_recording`
-        // сбрасывает `store` в `None` безусловно, даже когда закрытие
-        // сессии вернуло ошибку.
-        if guard.store.is_some() {
-            return "recording already in progress: stop it first".to_string();
-        }
-        let root = guard.data_root.clone();
-        match AudioManifestStore::open(&root) {
-            Ok(mut store) => {
-                if let Err(err) = store.begin_session(&session_id, now_ms(), &title) {
-                    return err.to_string();
-                }
-                let terms = match store.list_glossary_terms() {
-                    Ok(terms) => active_terms(&terms, Some(&session_id)),
-                    Err(error) => return error.to_string(),
-                };
-                let glossary = GlossaryEngine::from_terms(terms);
-                let policy = guard.language_policy.clone();
-                let preferred = guard.preferred_whisper_model.clone();
-                let mut pipeline =
-                    LiveCaptionPipeline::from_data_root(&root, policy, Some(&preferred));
-                if pipeline.backend() == SttBackendKind::Whisper {
-                    pipeline.set_initial_prompt(&glossary.build_whisper_prompt(800));
-                }
-                guard.stt_backend = match pipeline.backend() {
-                    SttBackendKind::Mock => "mock".to_string(),
-                    SttBackendKind::Whisper => "whisper".to_string(),
-                };
-                guard.store = Some(store);
-                guard.recording_session_id = Some(session_id);
-                guard.stt = Some(pipeline);
-                guard.glossary = glossary;
-                guard.mixer.reset();
-                self.jobs.set_recording(true);
-                guard.pending_live_captions.clear();
-                guard.pending_translations.clear();
-                guard.host_translation_queue.clear();
-                String::new()
-            }
-            Err(err) => err.to_string(),
-        }
+        open_recording(self, session_id, title, false)
+    }
+
+    /// Продуктовый старт. При нерабочей модели не создаём пустую встречу.
+    pub fn start_verified_recording(&self, session_id: String, title: String) -> String {
+        open_recording(self, session_id, title, true)
     }
 
     /// `idle` | `mock` | `whisper`.
@@ -5487,6 +5503,20 @@ mod tests {
     }
 
     #[test]
+    fn first_rebuild_can_use_only_installed_base() {
+        let root = std::env::temp_dir().join(format!("mr-first-rebuild-{}", uuid::Uuid::new_v4()));
+        seed_whisper_models(&root, &["ggml-base.bin"]);
+        let core = MeetingCore::with_data_root(root.to_string_lossy().into_owned());
+        let selected = core.inner.lock().unwrap().post_call_whisper_model.clone();
+        assert!(
+            stt::resolve_whisper_model(&root, Some(&selected))
+                .unwrap()
+                .ends_with("ggml-base.bin")
+        );
+        assert!(stt::resolve_whisper_model(&root, Some("large-v3-turbo")).is_none());
+    }
+
+    #[test]
     fn set_preferred_whisper_model_affects_whisper_model_path() {
         let root = std::env::temp_dir().join(format!("mr-ffi-whisper-pref-{}", now_ms()));
         seed_whisper_models(&root, &["ggml-base.bin", "ggml-large-v3-turbo.bin"]);
@@ -6011,6 +6041,24 @@ mod tests {
     /// накопителем (до 2 с на канал) и с незакрытой сессией. Отказ виден
     /// в Swift через `lastError`, накопленное остаётся на месте и уходит
     /// на диск штатным `stop_recording`.
+    #[test]
+    fn unavailable_model_cannot_open_a_product_session() {
+        let root = std::env::temp_dir().join(format!("mr-no-model-{}", uuid::Uuid::new_v4()));
+        let core = MeetingCore::with_data_root(root.to_string_lossy().into_owned());
+        assert_eq!(
+            core.start_verified_recording("rejected".into(), String::new()),
+            "whisper_unavailable"
+        );
+        assert!(core.list_meetings().is_empty());
+        assert!(
+            core.start_recording("demo".into(), String::new())
+                .is_empty()
+        );
+        assert_eq!(core.stt_backend(), "mock");
+        assert!(core.stop_recording().is_empty());
+        assert_eq!(core.list_meetings().len(), 1);
+    }
+
     #[test]
     fn start_recording_refuses_to_replace_a_live_session() {
         let root = std::env::temp_dir().join(format!(

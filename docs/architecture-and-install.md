@@ -224,25 +224,17 @@ Jobs `brief`/`follow_up` вызывают OpenAI-compatible провайдер �
 
 #### Шаг 1. Поднять API
 
-Из корня репозитория:
+Клиенты приложения и обработчик встреч в Python принимают только локальные HTTP(S)-адреса
+(`127.0.0.1`, `[::1]`, `localhost`, последний закреплён за IPv4). Прокси окружения и
+переходы по перенаправлениям выключены. Проверьте старые настройки после обновления.
+Сам сервер модели тоже должен работать локально. Приложение не контролирует,
+куда сторонний процесс может переслать запрос. Загрузка весов требует сети.
 
-```bash
-# Вариант A — Docker (рекомендуется)
-# без LLM — только stub jobs:
-docker compose up --build
-
-# с одним LLM (compat LLM_* → provider default):
-export LLM_BASE_URL=http://93.189.243.223:58001   # без /v1
-export LLM_API_KEY=LOCAL-API-KEY
-export LLM_MODEL=Google/gemma-4-12b-it
-docker compose up --build
-
-# с реестром нескольких провайдеров (inline JSON):
-export PROVIDERS_JSON='{"providers":[{"id":"home-llm","base_url":"http://93.189.243.223:58001","api_key":"LOCAL-API-KEY","default_model":"Google/gemma-4-12b-it","models":[{"id":"Google/gemma-4-12b-it","display_name":"Gemma 4 12B"},{"id":"Qwen/Qwen3-32B","display_name":"Qwen3 32B"}]}]}'
-docker compose up --build
-# слушает http://127.0.0.1:8080
-# MEETINGRAFT_API_TOKEN=dev-token (см. docker-compose.yml)
-```
+Для проверки API без модели из корня репозитория выполните `docker compose up --build`.
+Порт опубликован только на 127.0.0.1. В контейнере этот адрес указывает
+на сам контейнер. Если модель запущена на Mac, запускайте API через uv
+на том же Mac, как показано ниже. Для доступа контейнера к модели на хосте
+не подставляйте внешний адрес.
 
 Пример файла реестра (альтернатива inline — `LLM_PROVIDERS_FILE`):
 
@@ -251,7 +243,7 @@ docker compose up --build
   "providers": [
     {
       "id": "home-llm",
-      "base_url": "http://93.189.243.223:58001",
+      "base_url": "http://127.0.0.1:58001",
       "api_key": "LOCAL-API-KEY",
       "default_model": "Google/gemma-4-12b-it",
       "models": [
@@ -274,7 +266,7 @@ Handlers читают env на каждый запрос (удобно для т
 cd backend
 uv sync --extra dev
 MEETINGRAFT_API_TOKEN=dev-token \
-PROVIDERS_JSON='{"providers":[{"id":"home-llm","base_url":"http://93.189.243.223:58001","api_key":"LOCAL-API-KEY","default_model":"Google/gemma-4-12b-it","models":[{"id":"Google/gemma-4-12b-it"}]}]}' \
+PROVIDERS_JSON='{"providers":[{"id":"home-llm","base_url":"http://127.0.0.1:58001","api_key":"LOCAL-API-KEY","default_model":"Google/gemma-4-12b-it","models":[{"id":"Google/gemma-4-12b-it"}]}]}' \
   uv run uvicorn app.main:app --host 127.0.0.1 --port 8080
 # compat без реестра: LLM_BASE_URL=... LLM_API_KEY=... LLM_MODEL=...
 ```

@@ -388,7 +388,7 @@ fn floor_and_runs(frames: &[Vec<i16>]) -> FloorRun {
     let mut gate = NoiseGate::new();
     let mut floors: Vec<f32> = Vec::with_capacity(frames.len());
     for frame in frames {
-        gate.accepts(rms(frame));
+        gate.accepts_frame(frame);
         floors.push(gate.noise_floor());
     }
     // Медиана по всей записи прячет то, ради чего замер и заводился:
@@ -611,7 +611,7 @@ fn print_buckets(frames: &[MixedFrame]) {
         let level = rms(&frame.pcm);
         levels.push(level);
         total += 1;
-        if gate.accepts(level) {
+        if gate.accepts_frame(&frame.pcm) {
             accepted += 1;
         }
         if level > OLD_THRESHOLD {

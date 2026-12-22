@@ -10,7 +10,7 @@ use whisper_rs::{
 use crate::local_agreement::{HypothesisWord, LocalAgreement, backfill_end_ms, words_from_tokens};
 use crate::noise_gate::NoiseGate;
 use crate::pacing::{InferencePacer, MIN_SPEECH_FRAMES, PARTIAL_MIN_FRAMES, SILENCE_FRAMES};
-use crate::{Stabilized, SttEngine};
+use crate::{SpeechDecider, Stabilized, SttEngine};
 use crate::{is_hallucination_prefix, is_whisper_hallucination};
 
 // Порога-константы больше нет: он не может обслужить и городской шум за
@@ -91,14 +91,6 @@ impl WhisperSttEngine {
             pacer: InferencePacer::new(PARTIAL_MIN_FRAMES),
             gate: NoiseGate::new(),
         })
-    }
-
-    fn rms(pcm: &[i16]) -> f32 {
-        if pcm.is_empty() {
-            return 0.0;
-        }
-        let sum: f64 = pcm.iter().map(|s| f64::from(*s) * f64::from(*s)).sum();
-        ((sum / pcm.len() as f64).sqrt()) as f32
     }
 
     fn event(text: String, phase: CaptionPhase) -> CaptionEvent {
@@ -350,8 +342,7 @@ impl SttEngine for WhisperSttEngine {
 
     fn push_pcm(&mut self, pcm: &[i16], _sample_rate: u32) -> Vec<CaptionEvent> {
         let mut out = Vec::new();
-        let energy = Self::rms(pcm);
-        if self.gate.accepts(energy) {
+        if self.gate.accepts_frame(pcm) {
             self.in_speech = true;
             self.silence_frames = 0;
             self.speech_frames += pcm.len();

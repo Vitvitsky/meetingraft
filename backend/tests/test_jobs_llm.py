@@ -10,7 +10,7 @@ from app.main import app
 
 client = TestClient(app)
 AUTH = {"Authorization": "Bearer dev-token"}
-CHAT_URL = "http://llm.test/v1/chat/completions"
+CHAT_URL = "http://127.0.0.1/v1/chat/completions"
 
 
 def create_job(kind: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -32,7 +32,7 @@ def create_job(kind: str, payload: dict[str, Any] | None = None) -> dict[str, An
 def _set_legacy_llm_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PROVIDERS_JSON", raising=False)
     monkeypatch.delenv("LLM_PROVIDERS_FILE", raising=False)
-    monkeypatch.setenv("LLM_BASE_URL", "http://llm.test")
+    monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1")
     monkeypatch.setenv("LLM_API_KEY", "LOCAL-API-KEY")
     monkeypatch.setenv("LLM_MODEL", "default-model")
 
@@ -182,14 +182,14 @@ def test_job_routes_by_provider_id(monkeypatch: pytest.MonkeyPatch) -> None:
                 "providers": [
                     {
                         "id": "a",
-                        "base_url": "http://a.test",
+                        "base_url": "http://127.0.0.1:8001",
                         "api_key": "ka",
                         "default_model": "ma",
                         "models": [{"id": "ma"}],
                     },
                     {
                         "id": "b",
-                        "base_url": "http://b.test",
+                        "base_url": "http://127.0.0.1:8002",
                         "api_key": "kb",
                         "default_model": "mb",
                         "models": [{"id": "mb"}],
@@ -198,15 +198,11 @@ def test_job_routes_by_provider_id(monkeypatch: pytest.MonkeyPatch) -> None:
             }
         ),
     )
-    route_a = respx.post("http://a.test/v1/chat/completions").mock(
-        return_value=httpx.Response(
-            200, json={"choices": [{"message": {"content": "# from A"}}]}
-        )
+    route_a = respx.post("http://127.0.0.1:8001/v1/chat/completions").mock(
+        return_value=httpx.Response(200, json={"choices": [{"message": {"content": "# from A"}}]})
     )
-    route_b = respx.post("http://b.test/v1/chat/completions").mock(
-        return_value=httpx.Response(
-            200, json={"choices": [{"message": {"content": "# from B"}}]}
-        )
+    route_b = respx.post("http://127.0.0.1:8002/v1/chat/completions").mock(
+        return_value=httpx.Response(200, json={"choices": [{"message": {"content": "# from B"}}]})
     )
     job = create_job(
         "brief",
@@ -231,7 +227,7 @@ def test_unknown_provider_id_fails_job(monkeypatch: pytest.MonkeyPatch) -> None:
                 "providers": [
                     {
                         "id": "a",
-                        "base_url": "http://a.test",
+                        "base_url": "http://127.0.0.1:8001",
                         "api_key": "ka",
                         "default_model": "ma",
                         "models": [{"id": "ma"}],
@@ -240,10 +236,8 @@ def test_unknown_provider_id_fails_job(monkeypatch: pytest.MonkeyPatch) -> None:
             }
         ),
     )
-    respx.post("http://a.test/v1/chat/completions").mock(
-        return_value=httpx.Response(
-            200, json={"choices": [{"message": {"content": "must not"}}]}
-        )
+    respx.post("http://127.0.0.1:8001/v1/chat/completions").mock(
+        return_value=httpx.Response(200, json={"choices": [{"message": {"content": "must not"}}]})
     )
 
     job = create_job(
@@ -272,7 +266,7 @@ def test_registry_mode_missing_provider_id_fails(
                 "providers": [
                     {
                         "id": "a",
-                        "base_url": "http://a.test",
+                        "base_url": "http://127.0.0.1:8001",
                         "api_key": "ka",
                         "default_model": "ma",
                         "models": [{"id": "ma"}],
@@ -281,10 +275,8 @@ def test_registry_mode_missing_provider_id_fails(
             }
         ),
     )
-    respx.post("http://a.test/v1/chat/completions").mock(
-        return_value=httpx.Response(
-            200, json={"choices": [{"message": {"content": "must not"}}]}
-        )
+    respx.post("http://127.0.0.1:8001/v1/chat/completions").mock(
+        return_value=httpx.Response(200, json={"choices": [{"message": {"content": "must not"}}]})
     )
 
     job = create_job(

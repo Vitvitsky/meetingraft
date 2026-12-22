@@ -317,8 +317,7 @@ final class SpeakerAttributionViewModel {
     /// выключена, слепка нет, имени нет. Кнопка без любого из них
     /// показывала бы действие, которое не сработает.
     func canRememberVoice(speakerId: String) -> Bool {
-        guard voiceEngineAvailable, voiceMemoryEnabled else { return false }
-        guard voicePrints.contains(where: { $0.speakerId == speakerId }) else { return false }
+        guard voiceEngineAvailable, voiceMemoryEnabled, voicePrints.contains(where: { $0.speakerId == speakerId }) else { return false }
         return speakers
             .first(where: { $0.id == speakerId })
             .map { !$0.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
