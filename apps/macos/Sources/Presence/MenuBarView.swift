@@ -9,6 +9,7 @@ import SwiftUI
 struct MenuBarView: View {
     let isRecording: Bool
     let detectedApp: MeetingApp?
+    let microphoneInUseBy: String?
     let onToggleRecording: () -> Void
     let onOpenWindow: () -> Void
     @Environment(DictationController.self) private var dictation
@@ -16,6 +17,11 @@ struct MenuBarView: View {
     var body: some View {
         if let detectedApp, !isRecording {
             Text("\(detectedApp.displayName) is running")
+            Button("Record this meeting") {
+                onToggleRecording()
+            }
+        } else if let microphoneInUseBy, !isRecording {
+            Text("Microphone is in use")
             Button("Record this meeting") {
                 onToggleRecording()
             }

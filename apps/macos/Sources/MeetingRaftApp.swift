@@ -57,6 +57,7 @@ struct MeetingRaftApp: App {
             MenuBarView(
                 isRecording: recordingBridge.isRecording,
                 detectedApp: detector.detected,
+                microphoneInUseBy: detector.microphoneInUseBy,
                 onToggleRecording: { recordingBridge.toggle?() },
                 onOpenWindow: { recordingBridge.openWindow?() }
             )
@@ -65,7 +66,7 @@ struct MeetingRaftApp: App {
             Image(
                 systemName: MenuBarIcon.systemImage(
                     isRecording: recordingBridge.isRecording,
-                    hasDetectedMeeting: detector.detected != nil
+                    hasDetectedMeeting: detector.detected != nil || detector.microphoneInUseBy != nil
                 )
             )
         }

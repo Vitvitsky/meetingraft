@@ -85,3 +85,49 @@ final class MeetingDetectorPollingTests: XCTestCase {
         XCTAssertNil(detector.detected)
     }
 }
+
+@MainActor
+final class MeetingMicrophoneDetectionTests: XCTestCase {
+    func testMicrophoneUserIsDetectedWhenAppIsNotInRunningList() {
+        let detector = MeetingDetector(
+            runningBundleIds: { ["com.apple.Safari"] },
+            activeInputBundleIDs: { ["us.zoom.xos"] },
+            runningAppName: { _ in "Zoom" }
+        )
+
+        detector.refresh()
+
+        XCTAssertEqual(detector.detected, .zoom)
+        XCTAssertNil(detector.microphoneInUseBy)
+    }
+
+    func testUnknownAppUsingMicrophoneGetsHumanName() {
+        let detector = MeetingDetector(
+            runningBundleIds: { ["com.apple.Safari"] },
+            activeInputBundleIDs: { ["com.apple.Safari"] },
+            runningAppName: { $0 == "com.apple.Safari" ? "Safari" : nil }
+        )
+
+        detector.refresh()
+
+        XCTAssertNil(detector.detected)
+        XCTAssertEqual(detector.microphoneInUseBy, "Safari")
+    }
+
+    func testSilenceClearsMicrophoneUser() {
+        var active = ["com.apple.Safari"]
+        let detector = MeetingDetector(
+            runningBundleIds: { [] },
+            activeInputBundleIDs: { active },
+            runningAppName: { _ in "Safari" }
+        )
+        detector.refresh()
+        XCTAssertEqual(detector.microphoneInUseBy, "Safari")
+
+        active = []
+        detector.refresh()
+
+        XCTAssertNil(detector.detected)
+        XCTAssertNil(detector.microphoneInUseBy)
+    }
+}

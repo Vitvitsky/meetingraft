@@ -54,19 +54,32 @@ enum MeetingApp: String, CaseIterable, Identifiable, Sendable {
 @MainActor
 final class MeetingDetector {
     private(set) var detected: MeetingApp?
+    /// Незнакомое приложение, которое сейчас читает микрофон: имя для
+    /// подсказки в строке меню. Пусто, если таких нет.
+    private(set) var microphoneInUseBy: String?
 
     private var timer: Timer?
     private let interval: TimeInterval
     private let runningBundleIds: @MainActor () -> [String]
+    private let activeInputBundleIDs: @MainActor () -> [String]
+    private let runningAppName: @MainActor (String) -> String?
 
     init(
         interval: TimeInterval = 5,
         runningBundleIds: @escaping @MainActor () -> [String] = {
             NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
+        },
+        activeInputBundleIDs: @escaping @MainActor () -> [String] = {
+            MicrophoneActivity.activeInputBundleIDs()
+        },
+        runningAppName: @escaping @MainActor (String) -> String? = {
+            MicrophoneActivity.runningAppName(bundleID: $0)
         }
     ) {
         self.interval = interval
         self.runningBundleIds = runningBundleIds
+        self.activeInputBundleIDs = activeInputBundleIDs
+        self.runningAppName = runningAppName
     }
 
     func start() {
@@ -84,10 +97,25 @@ final class MeetingDetector {
         timer?.invalidate()
         timer = nil
         detected = nil
+        microphoneInUseBy = nil
     }
 
     /// Один опрос; отделён от таймера ради тестов.
     func refresh() {
-        detected = MeetingApp.firstRunning(bundleIds: runningBundleIds())
+        let running = runningBundleIds()
+        let readingMicrophone = activeInputBundleIDs()
+        let micKnown = meetingApp(bundleIds: readingMicrophone)
+        detected = MeetingApp.firstRunning(bundleIds: running) ?? micKnown
+        if detected != nil {
+            microphoneInUseBy = nil
+            return
+        }
+        microphoneInUseBy = readingMicrophone.compactMap { bundleID in
+            runningAppName(bundleID) ?? bundleID
+        }.first
+    }
+
+    private func meetingApp(bundleIds: [String]) -> MeetingApp? {
+        bundleIds.lazy.compactMap(MeetingApp.named(bundleId:)).first
     }
 }
