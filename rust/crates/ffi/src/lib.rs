@@ -14,9 +14,10 @@ use diarize::{
 };
 use domain::{
     Artifact, ArtifactKind, AudioChannel, CaptionPhase, FinalTranscript, GlossaryKind,
-    GlossaryScope, GlossaryTerm, KnownVoice, LanguagePolicy, MeetingSummary, PostCallRecognizer,
-    SearchHit, SessionState, Speaker, SpeakerSource, SpeechLanguage, StoredVoicePrint,
-    SttDiagnostic, SttDiagnosticKind, body_fingerprint, edits_by_position, utc_date_label,
+    GlossaryScope, GlossaryTerm, KnownVoice, LanguagePolicy, MeetingSummary, Note,
+    PostCallRecognizer, SearchHit, SessionState, Speaker, SpeakerSource, SpeechLanguage,
+    StoredVoicePrint, SttDiagnostic, SttDiagnosticKind, body_fingerprint, edits_by_position,
+    utc_date_label,
 };
 use glossary::{GlossaryEngine, active_terms, parse_csv};
 use postcall::{
@@ -432,6 +433,10 @@ struct MeetingCoreInner {
     llm_base_url: String,
     llm_provider_id: String,
     preferred_whisper_model: String,
+    /// Отдельный путь диктовки: не встреча, в базу и историю не пишется.
+    dictation: Option<DictationState>,
+    dictation_backend: String,
+    pending_dictation_text: String,
     /// Модель для post-call прохода; отдельная от live, скачивается по
     /// требованию при первом пересборе.
     post_call_whisper_model: String,
@@ -445,6 +450,42 @@ struct MeetingCoreInner {
     /// включать свёртку нечем, а подставить своё значение значило бы
     /// решить за человека, сколько его речи выбросить.
     artifact_dedup_threshold: Option<f32>,
+}
+
+/// Состояние одной диктовки: поток STT и накопленный текст.
+struct DictationState {
+    pipeline: LiveCaptionPipeline,
+    glossary: GlossaryEngine,
+    finals: Vec<String>,
+    partial: String,
+}
+
+/// Заметка для Swift.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiNote {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub created_at_ms: u64,
+    pub updated_at_ms: u64,
+}
+
+/// Итог диктовки: текст и ошибка раздельно, потому что пустая строка —
+/// законный результат тишины.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiDictationResult {
+    pub text: String,
+    pub error: String,
+}
+
+fn to_ffi_note(note: Note) -> FfiNote {
+    FfiNote {
+        id: note.id,
+        title: note.title,
+        body: note.body_markdown,
+        created_at_ms: note.created_at_ms,
+        updated_at_ms: note.updated_at_ms,
+    }
 }
 
 /// Фасад сессии для macOS shell.
@@ -1262,6 +1303,9 @@ fn core_with_spawner(
             llm_base_url: String::new(),
             llm_provider_id: String::new(),
             preferred_whisper_model: "auto".to_string(),
+            dictation: None,
+            dictation_backend: "idle".to_string(),
+            pending_dictation_text: String::new(),
             post_call_whisper_model: "large-v3-turbo".to_string(),
             post_call_recognizer: PostCallRecognizer::default(),
             artifact_dedup_threshold: None,
@@ -3338,6 +3382,223 @@ impl MeetingCore {
                 .unwrap_or(0);
         };
         store.caption_count(&session_id).unwrap_or(0)
+    }
+
+    // ---- Заметки ----
+
+    pub fn list_notes(&self) -> Vec<FfiNote> {
+        let root = {
+            let guard = self.inner.lock().expect("meeting core poisoned");
+            guard.data_root.clone()
+        };
+        AudioManifestStore::open(root)
+            .and_then(|store| store.list_notes())
+            .unwrap_or_default()
+            .into_iter()
+            .map(to_ffi_note)
+            .collect()
+    }
+
+    pub fn get_note(&self, id: String) -> Option<FfiNote> {
+        let root = {
+            let guard = self.inner.lock().expect("meeting core poisoned");
+            guard.data_root.clone()
+        };
+        AudioManifestStore::open(root)
+            .and_then(|store| store.get_note(&id))
+            .ok()
+            .flatten()
+            .map(to_ffi_note)
+    }
+
+    /// Новая заметка; возвращает id.
+    pub fn create_note(&self, title: String, body: String) -> String {
+        let root = {
+            let guard = self.inner.lock().expect("meeting core poisoned");
+            guard.data_root.clone()
+        };
+        let id = Uuid::new_v4().to_string();
+        let now = now_ms();
+        let note = Note {
+            id: id.clone(),
+            title,
+            body_markdown: body,
+            created_at_ms: now,
+            updated_at_ms: now,
+        };
+        match AudioManifestStore::open(root).and_then(|mut store| store.save_note(&note)) {
+            Ok(()) => id,
+            Err(err) => err.to_string(),
+        }
+    }
+
+    /// Обновить заметку. Пустой id создаёт новую; пустая строка — успех.
+    pub fn save_note(&self, id: String, title: String, body: String) -> String {
+        let root = {
+            let guard = self.inner.lock().expect("meeting core poisoned");
+            guard.data_root.clone()
+        };
+        let now = now_ms();
+        let note = match AudioManifestStore::open(&root).and_then(|store| store.get_note(&id)) {
+            Ok(Some(existing)) => Note {
+                id,
+                title,
+                body_markdown: body,
+                created_at_ms: existing.created_at_ms,
+                updated_at_ms: now,
+            },
+            _ => Note {
+                id: if id.is_empty() {
+                    Uuid::new_v4().to_string()
+                } else {
+                    id
+                },
+                title,
+                body_markdown: body,
+                created_at_ms: now,
+                updated_at_ms: now,
+            },
+        };
+        match AudioManifestStore::open(root).and_then(|mut store| store.save_note(&note)) {
+            Ok(()) => String::new(),
+            Err(err) => err.to_string(),
+        }
+    }
+
+    pub fn delete_note(&self, id: String) -> String {
+        let root = {
+            let guard = self.inner.lock().expect("meeting core poisoned");
+            guard.data_root.clone()
+        };
+        match AudioManifestStore::open(root).and_then(|mut store| store.delete_note(&id)) {
+            Ok(_) => String::new(),
+            Err(err) => err.to_string(),
+        }
+    }
+
+    // ---- Диктовка ----
+
+    /// Начать диктовку. Идёт параллельно только сама с собой и не поверх
+    /// записи встречи: глоссарий и модель общие, а данные разные.
+    pub fn dictation_start(&self) -> String {
+        let mut guard = self.inner.lock().expect("meeting core poisoned");
+        if guard.store.is_some() {
+            return "recording already in progress: stop it first".to_string();
+        }
+        if guard.dictation.is_some() {
+            return "dictation already in progress".to_string();
+        }
+        let root = guard.data_root.clone();
+        let terms =
+            match AudioManifestStore::open(&root).and_then(|store| store.list_glossary_terms()) {
+                Ok(terms) => active_terms(&terms, None),
+                Err(err) => return err.to_string(),
+            };
+        let glossary = GlossaryEngine::from_terms(terms);
+        let policy = guard.language_policy.clone();
+        let preferred = guard.preferred_whisper_model.clone();
+        let mut pipeline = LiveCaptionPipeline::from_data_root(&root, policy, Some(&preferred));
+        if pipeline.backend() == SttBackendKind::Whisper {
+            pipeline.set_initial_prompt(&glossary.build_whisper_prompt(800));
+        }
+        guard.dictation_backend = match pipeline.backend() {
+            SttBackendKind::Mock => "mock".to_string(),
+            SttBackendKind::Whisper => "whisper".to_string(),
+        };
+        guard.dictation = Some(DictationState {
+            pipeline,
+            glossary,
+            finals: Vec::new(),
+            partial: String::new(),
+        });
+        String::new()
+    }
+
+    pub fn dictation_backend(&self) -> String {
+        let guard = self.inner.lock().expect("meeting core poisoned");
+        guard.dictation_backend.clone()
+    }
+
+    /// Сырой PCM i16 LE 16 кГц. Пустая строка — успех.
+    pub fn dictation_ingest_pcm(&self, pcm: Vec<u8>, sample_rate: u32) -> String {
+        if pcm.len() % 2 != 0 {
+            return "pcm length must be even (i16 frames)".to_string();
+        }
+        let mut guard = self.inner.lock().expect("meeting core poisoned");
+        let Some(state) = guard.dictation.as_mut() else {
+            return "dictation not started".to_string();
+        };
+        let events = state.pipeline.push_pcm_bytes(&pcm, sample_rate);
+        let mut text = String::new();
+        for mut event in events {
+            event.text = state.glossary.normalize_caption(&event.text);
+            match event.phase {
+                CaptionPhase::Partial => state.partial = event.text,
+                CaptionPhase::Final => {
+                    if !event.text.trim().is_empty() {
+                        state.finals.push(event.text);
+                    }
+                    state.partial.clear();
+                }
+            }
+        }
+        text.push_str(&state.finals.join(" "));
+        if !state.partial.is_empty() {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(&state.partial);
+        }
+        guard.pending_dictation_text = text;
+        String::new()
+    }
+
+    /// Текущий накопленный текст (финальные фразы + частичная).
+    pub fn dictation_text(&self) -> String {
+        let guard = self.inner.lock().expect("meeting core poisoned");
+        guard.pending_dictation_text.clone()
+    }
+
+    /// Остановить диктовку и вернуть итог. Пустой текст при тишине —
+    /// законный результат, а не ошибка.
+    pub fn dictation_stop(&self) -> FfiDictationResult {
+        let mut guard = self.inner.lock().expect("meeting core poisoned");
+        let Some(mut state) = guard.dictation.take() else {
+            return FfiDictationResult {
+                text: String::new(),
+                error: "dictation not started".to_string(),
+            };
+        };
+        let flushed = state.pipeline.flush();
+        for mut event in flushed {
+            event.text = state.glossary.normalize_caption(&event.text);
+            match event.phase {
+                CaptionPhase::Partial => state.partial = event.text,
+                CaptionPhase::Final => {
+                    if !event.text.trim().is_empty() {
+                        state.finals.push(event.text);
+                    }
+                    state.partial.clear();
+                }
+            }
+        }
+        let mut text = state.finals.join(" ");
+        if text.trim().is_empty() && !state.partial.trim().is_empty() {
+            text = state.partial;
+        }
+        guard.dictation_backend = "idle".to_string();
+        guard.pending_dictation_text.clear();
+        FfiDictationResult {
+            text: text.trim().to_string(),
+            error: String::new(),
+        }
+    }
+
+    pub fn dictation_cancel(&self) {
+        let mut guard = self.inner.lock().expect("meeting core poisoned");
+        guard.dictation = None;
+        guard.dictation_backend = "idle".to_string();
+        guard.pending_dictation_text.clear();
     }
 }
 
@@ -6490,5 +6751,78 @@ mod tests {
         assert!(gigaam_note.contains("fetch-gigaam-models"), "{gigaam_note}");
         assert_ne!(auto_note, gigaam_note, "фраза не зависит от настройки");
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod dictation_notes_tests {
+    use super::*;
+
+    fn temp_root() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "mr-dictation-{}-{:?}",
+            now_ms(),
+            std::thread::current().id()
+        ))
+    }
+
+    #[test]
+    fn notes_roundtrip_through_facade() {
+        let root = temp_root();
+        let core = MeetingCore::with_data_root(root.to_string_lossy().into_owned());
+        assert!(core.list_notes().is_empty());
+
+        let id = core.create_note("Заголовок".into(), "Тело".into());
+        assert!(!id.is_empty());
+        let notes = core.list_notes();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].title, "Заголовок");
+        assert_eq!(notes[0].body, "Тело");
+
+        let error = core.save_note(id.clone(), "Новый".into(), "Текст".into());
+        assert!(error.is_empty(), "{error}");
+        let updated = core.get_note(id.clone()).expect("note");
+        assert_eq!(updated.title, "Новый");
+        assert_eq!(updated.body, "Текст");
+
+        assert!(core.delete_note(id.clone()).is_empty());
+        assert!(core.list_notes().is_empty());
+        assert!(core.get_note(id).is_none());
+    }
+
+    #[test]
+    fn dictation_applies_glossary_and_joins_finals() {
+        let root = temp_root();
+        let core = MeetingCore::with_data_root(root.to_string_lossy().into_owned());
+        let mut store = AudioManifestStore::open(&root).expect("store");
+        store
+            .upsert_glossary_term(
+                &GlossaryTerm {
+                    id: "t1".into(),
+                    surface: "униффи".into(),
+                    canonical: "UniFFI".into(),
+                    language: SpeechLanguage::Ru,
+                    scope: GlossaryScope::Global,
+                    kind: GlossaryKind::Replacement,
+                },
+                0,
+            )
+            .expect("term");
+
+        assert!(core.dictation_start().is_empty());
+        assert!(
+            !core.dictation_start().is_empty(),
+            "повторный старт запрещён"
+        );
+        let loud: Vec<u8> = (0..16_000)
+            .flat_map(|i| if i % 2 == 0 { 3000_i16 } else { -3000 }.to_le_bytes())
+            .collect();
+        assert!(core.dictation_ingest_pcm(loud.clone(), 16_000).is_empty());
+        assert!(core.dictation_ingest_pcm(vec![1], 16_000).contains("even"));
+        let result = core.dictation_stop();
+        assert!(result.error.is_empty(), "{}", result.error);
+        assert!(result.text.contains("UniFFI"), "{}", result.text);
+        assert!(!result.text.contains("униффи"), "{}", result.text);
+        assert!(core.dictation_stop().error.contains("not started"));
     }
 }

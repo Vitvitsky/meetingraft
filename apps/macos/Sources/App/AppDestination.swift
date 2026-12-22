@@ -4,6 +4,7 @@ import Foundation
 enum AppDestination: String, Hashable, CaseIterable, Identifiable {
     /// Дом приложения — накопленные встречи, а не текущая запись.
     case meetings
+    case notes
     case liveCaptions
     case glossary
 
@@ -15,6 +16,7 @@ enum AppDestination: String, Hashable, CaseIterable, Identifiable {
         switch self {
         case .liveCaptions: "Live Captions"
         case .meetings: "Meetings"
+        case .notes: "Notes"
         case .glossary: "Glossary"
         }
     }
@@ -23,6 +25,7 @@ enum AppDestination: String, Hashable, CaseIterable, Identifiable {
         switch self {
         case .liveCaptions: "captions.bubble"
         case .meetings: "calendar"
+        case .notes: "note.text"
         case .glossary: "book"
         }
     }

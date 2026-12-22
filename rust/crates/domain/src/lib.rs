@@ -5,6 +5,7 @@ mod caption;
 mod diagnostics;
 mod glossary;
 mod language;
+mod note;
 mod postcall;
 mod session;
 mod speaker;
@@ -17,6 +18,7 @@ pub use glossary::{
     TermFix,
 };
 pub use language::{LanguagePolicy, SpeechLanguage};
+pub use note::Note;
 pub use postcall::{
     Artifact, ArtifactKind, EditOrigin, EditPosition, FinalSegment, FinalTranscript,
     MeetingSummary, PostCallRecognizer, SearchHit, SearchHitKind, SegmentEdit, SpeakerSource,

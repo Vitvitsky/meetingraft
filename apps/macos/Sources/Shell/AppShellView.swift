@@ -13,27 +13,23 @@ struct AppShellView: View {
     @State private var captureCoordinator: AudioCaptureCoordinator
     @State private var glossaryViewModel: GlossaryViewModel
     @State private var meetingsViewModel: MeetingsViewModel
+    @State private var notesViewModel: NotesViewModel
     @State private var modelBootstrap = FirstRunModelBootstrap()
     @State private var overlay = OverlayWindowController()
     @Environment(PresenceSettingsStore.self) private var presenceStore
     @Environment(AppearanceSettingsStore.self) private var appearanceStore
     @Environment(RecordingBridge.self) private var recordingBridge
     @Environment(HostTranslationBridge.self) private var translationBridge
+    @Environment(DictationController.self) private var dictation
     private let core: MeetingCore
 
-    init() {
-        let support = FileManager.default.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first!
-        let root = support.appendingPathComponent("meetingraft", isDirectory: true)
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let core = MeetingCore.withDataRoot(dataRoot: root.path)
+    init(core: MeetingCore) {
         self.core = core
         _captureCoordinator = State(initialValue: AudioCaptureCoordinator(core: core))
         _captionsViewModel = State(initialValue: LiveCaptionsViewModel(core: core))
         _glossaryViewModel = State(initialValue: GlossaryViewModel(core: core))
         _meetingsViewModel = State(initialValue: MeetingsViewModel(core: core))
+        _notesViewModel = State(initialValue: NotesViewModel(core: core))
     }
 
     var body: some View {
@@ -49,6 +45,8 @@ struct AppShellView: View {
                 )
             case .meetings:
                 MeetingsListView(viewModel: meetingsViewModel, core: core)
+            case .notes:
+                NotesView(viewModel: notesViewModel)
             case .glossary:
                 GlossaryView(
                     viewModel: glossaryViewModel,

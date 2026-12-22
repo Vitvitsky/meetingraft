@@ -11,6 +11,7 @@ struct MenuBarView: View {
     let detectedApp: MeetingApp?
     let onToggleRecording: () -> Void
     let onOpenWindow: () -> Void
+    @Environment(DictationController.self) private var dictation
 
     var body: some View {
         if let detectedApp, !isRecording {
@@ -24,6 +25,34 @@ struct MenuBarView: View {
             onToggleRecording()
         }
         .keyboardShortcut("r", modifiers: [.command, .shift])
+
+        Divider()
+
+        if dictation.phase == .recording, dictation.activeMode == .paste {
+            Button("Stop dictation") {
+                dictation.toggle(mode: .paste)
+            }
+        } else {
+            Button("Start dictation") {
+                dictation.toggle(mode: .paste)
+            }
+            .disabled(dictation.isBusy)
+        }
+
+        if dictation.phase == .recording, dictation.activeMode == .note {
+            Button("Stop voice note") {
+                dictation.toggle(mode: .note)
+            }
+        } else {
+            Button("New voice note") {
+                dictation.toggle(mode: .note)
+            }
+            .disabled(dictation.isBusy)
+        }
+
+        if let error = dictation.lastError {
+            Text(error)
+        }
 
         Divider()
 

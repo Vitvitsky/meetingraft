@@ -324,6 +324,16 @@ const STEPS: &[&str] = &[
         dismissed_at_ms INTEGER NOT NULL
     );
     ",
+    // Шаг 32: заметки (голосовые и текстовые).
+    "
+    CREATE TABLE IF NOT EXISTS notes (
+        id TEXT PRIMARY KEY NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        body_markdown TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+    );
+    ",
 ];
 
 /// Версия схемы, к которой приводит полный набор шагов.

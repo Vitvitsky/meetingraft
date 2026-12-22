@@ -70,6 +70,20 @@ struct AudioChunkPipeline {
         return out
     }
 
+    /// Отдать неполный хвост чанком (конец диктовки).
+    mutating func flush() -> [AudioChunk] {
+        guard !pending.isEmpty else { return [] }
+        let slice = pending
+        pending.removeAll(keepingCapacity: true)
+        let chunk = AudioChunk(
+            data: Self.encodeInt16LE(slice),
+            startFrame: nextFrame,
+            startOffsetMs: startOffsetMs
+        )
+        nextFrame += UInt64(slice.count)
+        return [chunk]
+    }
+
     /// Сбросить хвост, счётчик кадров и привязку (новая запись).
     mutating func reset() {
         pending.removeAll(keepingCapacity: true)

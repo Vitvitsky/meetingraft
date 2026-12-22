@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use domain::FinalSegment;
 use domain::{
     Artifact, ArtifactKind, AudioChannel, CaptionEvent, CaptionPhase, FinalTranscript,
-    GlossaryKind, GlossaryScope, GlossaryTerm, KnownVoice, MeetingSummary, SearchHit,
+    GlossaryKind, GlossaryScope, GlossaryTerm, KnownVoice, MeetingSummary, Note, SearchHit,
     SearchHitKind, Speaker, SpeakerSource, SpeechLanguage, StoredVoicePrint, edits_by_position,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -1842,6 +1842,74 @@ impl AudioManifestStore {
             ],
         )?;
         Ok(())
+    }
+
+    /// Все заметки, свежие первыми.
+    pub fn list_notes(&self) -> Result<Vec<Note>, AudioManifestError> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, title, body_markdown, created_at_ms, updated_at_ms
+             FROM notes ORDER BY updated_at_ms DESC, id ASC",
+        )?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(Note {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    body_markdown: row.get(2)?,
+                    created_at_ms: row.get::<_, i64>(3)? as u64,
+                    updated_at_ms: row.get::<_, i64>(4)? as u64,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Одна заметка по id.
+    pub fn get_note(&self, id: &str) -> Result<Option<Note>, AudioManifestError> {
+        let note = self
+            .conn
+            .query_row(
+                "SELECT id, title, body_markdown, created_at_ms, updated_at_ms
+                 FROM notes WHERE id = ?1",
+                [id],
+                |row| {
+                    Ok(Note {
+                        id: row.get(0)?,
+                        title: row.get(1)?,
+                        body_markdown: row.get(2)?,
+                        created_at_ms: row.get::<_, i64>(3)? as u64,
+                        updated_at_ms: row.get::<_, i64>(4)? as u64,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(note)
+    }
+
+    /// Создать или обновить заметку. `created_at_ms` существующей записи
+    /// не переписывается.
+    pub fn save_note(&mut self, note: &Note) -> Result<(), AudioManifestError> {
+        self.conn.execute(
+            "INSERT INTO notes (id, title, body_markdown, created_at_ms, updated_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET
+                title = excluded.title,
+                body_markdown = excluded.body_markdown,
+                updated_at_ms = excluded.updated_at_ms",
+            params![
+                note.id,
+                note.title,
+                note.body_markdown,
+                note.created_at_ms as i64,
+                note.updated_at_ms as i64
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_note(&mut self, id: &str) -> Result<bool, AudioManifestError> {
+        let deleted = self.conn.execute("DELETE FROM notes WHERE id = ?1", [id])?;
+        Ok(deleted > 0)
     }
 
     fn parse_speech_language(value: &str) -> Result<SpeechLanguage, rusqlite::Error> {

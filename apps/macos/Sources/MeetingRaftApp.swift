@@ -15,13 +15,27 @@ struct MeetingRaftApp: App {
     /// Общий для окна и Settings: состояние перевода нужно обоим, а ядро
     /// живёт в главном окне и привязывается к мосту на его появлении.
     @State private var translationBridge = HostTranslationBridge()
+    @State private var dictation: DictationController
+    private let core: MeetingCore
+
+    init() {
+        let support = FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first!
+        let root = support.appendingPathComponent("meetingraft", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let core = MeetingCore.withDataRoot(dataRoot: root.path)
+        self.core = core
+        _dictation = State(initialValue: DictationController(core: core))
+    }
 
     var body: some Scene {
         // Мост перевода живёт на уровне App и привязан к одному ядру:
         // второе окно создало бы второе ядро, и перевод первого окна молча
         // остался бы пустым. Поэтому главная сцена однооконная.
         Window("MeetingRaft", id: "main") {
-            AppShellView()
+            AppShellView(core: core)
                 .environment(languageStore)
                 .environment(translationStore)
                 .environment(providerStore)
@@ -29,7 +43,9 @@ struct MeetingRaftApp: App {
                 .environment(appearanceStore)
                 .environment(recordingBridge)
                 .environment(translationBridge)
+                .environment(dictation)
                 .task {
+                    dictation.registerHotKeys()
                     detector.start()
                 }
         }
@@ -44,6 +60,7 @@ struct MeetingRaftApp: App {
                 onToggleRecording: { recordingBridge.toggle?() },
                 onOpenWindow: { recordingBridge.openWindow?() }
             )
+            .environment(dictation)
         } label: {
             Image(
                 systemName: MenuBarIcon.systemImage(
