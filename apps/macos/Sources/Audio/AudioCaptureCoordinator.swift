@@ -203,6 +203,10 @@ final class AudioCaptureCoordinator {
         let err = allowMock
             ? core.startRecording(sessionId: id, title: title)
             : core.startVerifiedRecording(sessionId: id, title: title)
+        if err == "dictation_in_progress" {
+            lastError = String(localized: "Finish dictation before recording a meeting.")
+            return
+        }
         if err == "whisper_unavailable" {
             lastError = String(localized: "Whisper unavailable. Check the model in Settings.")
             return

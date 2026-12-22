@@ -122,6 +122,13 @@ final class DictationController {
                 phase = .idle
                 return
             }
+            guard core.dictationBackend() == "whisper" else {
+                core.dictationCancel()
+                lastError = String(localized: "Whisper unavailable. Check the model in Settings.")
+                phase = .idle
+                backend = "idle"
+                return
+            }
             backend = core.dictationBackend()
             chunker.reset()
             phase = .recording

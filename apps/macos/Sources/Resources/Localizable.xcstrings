@@ -2398,6 +2398,23 @@
         }
       }
     },
+    "Finish dictation before recording a meeting." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finish dictation before recording a meeting."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Завершите диктовку перед записью встречи."
+          }
+        }
+      }
+    },
     "Microphone" : {
       "extractionState" : "manual",
       "localizations" : {

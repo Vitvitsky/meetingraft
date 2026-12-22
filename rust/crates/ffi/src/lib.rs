@@ -1359,6 +1359,9 @@ fn open_recording(
     if guard.store.is_some() {
         return "recording already in progress: stop it first".to_string();
     }
+    if guard.dictation.is_some() {
+        return "dictation_in_progress".into();
+    }
     let root = guard.data_root.clone();
     match AudioManifestStore::open(&root) {
         Ok(mut store) => {
@@ -3549,7 +3552,7 @@ impl MeetingCore {
 
     /// Сырой PCM i16 LE 16 кГц. Пустая строка — успех.
     pub fn dictation_ingest_pcm(&self, pcm: Vec<u8>, sample_rate: u32) -> String {
-        if pcm.len() % 2 != 0 {
+        if !pcm.len().is_multiple_of(2) {
             return "pcm length must be even (i16 frames)".to_string();
         }
         let mut guard = self.inner.lock().expect("meeting core poisoned");
@@ -6821,6 +6824,22 @@ mod dictation_notes_tests {
         assert!(core.delete_note(id.clone()).is_empty());
         assert!(core.list_notes().is_empty());
         assert!(core.get_note(id).is_none());
+    }
+
+    #[test]
+    fn dictation_and_recording_exclude_each_other_in_both_orders() {
+        let root = temp_root();
+        let core = MeetingCore::with_data_root(root.to_string_lossy().into_owned());
+        assert!(core.dictation_start().is_empty());
+        assert_eq!(
+            core.start_verified_recording("blocked".into(), String::new()),
+            "dictation_in_progress"
+        );
+        assert!(core.list_meetings().is_empty());
+        core.dictation_cancel();
+        assert!(core.start_recording("ok".into(), String::new()).is_empty());
+        assert!(!core.dictation_start().is_empty());
+        assert!(core.stop_recording().is_empty());
     }
 
     #[test]
