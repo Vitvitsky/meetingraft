@@ -257,8 +257,7 @@ fn open_transcriber(
     }
 }
 
-/// Модель качается по требованию, поэтому её отсутствие — не сбой
-/// прохода, а внятное сообщение пользователю.
+/// Выбираем только из установленных файлов, без сетевой загрузки.
 #[cfg(feature = "whisper")]
 fn open_whisper(
     params: &RebuildParams,
@@ -273,14 +272,15 @@ fn open_whisper(
         params.policy.clone(),
     )
     .map_err(|error| match error {
+        BatchTranscribeError::ModelMissing { model_id } if model_id == "auto" => {
+            "Установите модель Whisper в настройках".to_string()
+        }
         BatchTranscribeError::ModelMissing { model_id } => format!("модель {model_id} не скачана"),
         other => other.to_string(),
     })?;
     transcriber.set_initial_prompt(prompt);
-    Ok((
-        Box::new(transcriber),
-        format!("re-ASR {} ({reason})", params.post_call_model),
-    ))
+    let note = format!("re-ASR {} ({reason})", transcriber.model_file());
+    Ok((Box::new(transcriber), note))
 }
 
 /// Без Whisper проход всё равно проходим целиком — иначе весь путь

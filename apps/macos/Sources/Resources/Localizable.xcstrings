@@ -2604,6 +2604,23 @@
         }
       }
     },
+    "No audio buffers" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No audio buffers"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нет данных от источника"
+          }
+        }
+      }
+    },
     "No model catalog — Settings → Refresh, or PROVIDERS_JSON / LLM_*" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3624,19 +3641,19 @@
         }
       }
     },
-    "Runs after the meeting with no latency budget, so it can be larger and slower. Downloaded on first rebuild." : {
+    "Rebuild uses an installed Whisper model. No automatic download." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Runs after the meeting with no latency budget, so it can be larger and slower. Downloaded on first rebuild."
+            "value" : "Rebuild uses an installed Whisper model. No automatic download."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Работает после встречи без бюджета задержки, поэтому может быть крупнее и медленнее. Скачивается при первом пересборе."
+            "value" : "При пересборке Whisper выбирает установленную модель. Автоматической загрузки нет."
           }
         }
       }
@@ -4827,6 +4844,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Без модели приложение выдаёт заглушки вместо речи."
+          }
+        }
+      }
+    },
+    "Whisper unavailable. Check the model in Settings." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Whisper unavailable. Check the model in Settings."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Whisper недоступен. Проверьте модель в настройках."
           }
         }
       }

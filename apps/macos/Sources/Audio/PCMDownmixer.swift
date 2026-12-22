@@ -12,17 +12,14 @@ final class PCMDownmixer {
 
     /// `nil`, если формат источника непригоден или конвертер недоступен.
     init?(from sourceFormat: AVAudioFormat) {
-        guard sourceFormat.sampleRate > 0, sourceFormat.channelCount > 0 else {
-            return nil
-        }
-        guard
-            let target = AVAudioFormat(
-                commonFormat: .pcmFormatFloat32,
-                sampleRate: AudioChunkPipeline.targetSampleRate,
-                channels: 1,
-                interleaved: false
-            ),
-            let converter = AVAudioConverter(from: sourceFormat, to: target)
+        guard sourceFormat.sampleRate > 0, sourceFormat.channelCount > 0,
+              let target = AVAudioFormat(
+                  commonFormat: .pcmFormatFloat32,
+                  sampleRate: AudioChunkPipeline.targetSampleRate,
+                  channels: 1,
+                  interleaved: false
+              ),
+              let converter = AVAudioConverter(from: sourceFormat, to: target)
         else {
             return nil
         }

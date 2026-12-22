@@ -19,8 +19,7 @@ final class FirstRunModelBootstrap {
     /// Повторный вызов во время загрузки ничего не делает.
     @discardableResult
     func ensureModel(core: MeetingCore) async -> Bool {
-        guard !isRunning else { return false }
-        guard core.listLocalWhisperModels().isEmpty else { return false }
+        guard !isRunning, core.listLocalWhisperModels().isEmpty else { return false }
 
         isRunning = true
         defer { isRunning = false }
