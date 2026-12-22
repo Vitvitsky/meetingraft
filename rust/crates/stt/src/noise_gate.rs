@@ -71,15 +71,19 @@ impl NoiseGate {
 
     /// Порог, который сейчас нужно превысить.
     pub fn threshold(&self) -> f32 {
-        (self.noise_floor() * self.margin).max(ABSOLUTE_FLOOR)
+        self.threshold_for(self.noise_floor())
+    }
+
+    fn threshold_for(&self, floor: f32) -> f32 {
+        (floor * self.margin).max(ABSOLUTE_FLOOR)
     }
 
     /// Есть ли речь в кадре с таким уровнем.
     pub fn accepts(&mut self, level: f32) -> bool {
-        // Первый кадр задаёт отправную точку: без него оценка полползёт
+        // Первый кадр задаёт отправную точку: без него оценка поползёт
         // от нуля и первые секунды шума будут считаться речью.
         let floor = *self.floor.get_or_insert(level);
-        let is_speech = level > (floor * self.margin).max(ABSOLUTE_FLOOR);
+        let is_speech = level > self.threshold_for(floor);
 
         if is_speech {
             // Во время речи фон вверх не тянем — иначе он дорастёт до
@@ -100,9 +104,64 @@ impl NoiseGate {
     }
 }
 
+impl crate::SpeechDecider for NoiseGate {
+    fn accepts_frame(&mut self, frame: &[i16]) -> bool {
+        // В первом блоке уже может идти речь. Если за первые 10 мс
+        // (16 кГц) уровень был существенно ниже, берём его за фон.
+        // Ровный шум по-прежнему калибруем по всему блоку.
+        const LEAD_SAMPLES: usize = 160;
+        let level = frame_rms(frame);
+        if self.floor.is_none() && frame.len() > LEAD_SAMPLES {
+            let lead = frame_rms(&frame[..LEAD_SAMPLES]);
+            if level > self.threshold_for(lead) {
+                self.floor = Some(lead);
+            }
+        }
+        self.accepts(level)
+    }
+
+    fn name(&self) -> &'static str {
+        "гейт по фону"
+    }
+
+    fn reset(&mut self) {
+        NoiseGate::reset(self);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{SpeechDecider, pacing::MIN_SPEECH_FRAMES};
+
+    #[test]
+    fn speech_in_first_frame_reaches_minimum_duration() {
+        // Огибающая первых 100 мс «Проверим работу API» с шагом 10 мс.
+        let onset: Vec<i16> = [225, 1147, 4532, 6390, 4405, 2587, 5682, 6119, 6151, 6239]
+            .into_iter()
+            .flat_map(|level| [level; 160])
+            .collect();
+        let mut gate = NoiseGate::new();
+        assert!(gate.accepts_frame(&onset));
+        let rest = vec![5377; MIN_SPEECH_FRAMES - onset.len()];
+        assert!(gate.accepts_frame(&rest));
+
+        // В шумной комнате оценку не сбрасываем на каждом блоке.
+        gate.reset();
+        assert!(!gate.accepts_frame(&[2000; 1600]));
+        assert!(!gate.accepts_frame(&onset));
+        gate.reset();
+        assert!(gate.accepts_frame(&onset));
+    }
+
+    #[test]
+    fn steady_noise_at_start_does_not_open_gate() {
+        let mut gate = NoiseGate::new();
+        for _ in 0..20 {
+            assert!(!gate.accepts_frame(&[600; 1600]));
+        }
+        assert!(gate.accepts_frame(&[2500; 1600]));
+    }
 
     /// Прогнать кадры одного уровня и вернуть, сколько признано речью.
     fn feed(gate: &mut NoiseGate, level: f32, frames: usize) -> usize {

@@ -23,17 +23,3 @@ pub trait SpeechDecider {
     /// Забыть накопленное: новая запись — новая комната.
     fn reset(&mut self);
 }
-
-impl SpeechDecider for crate::NoiseGate {
-    fn accepts_frame(&mut self, frame: &[i16]) -> bool {
-        self.accepts(crate::frame_rms(frame))
-    }
-
-    fn name(&self) -> &'static str {
-        "гейт по фону"
-    }
-
-    fn reset(&mut self) {
-        crate::NoiseGate::reset(self);
-    }
-}
