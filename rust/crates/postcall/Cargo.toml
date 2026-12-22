@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+meetingraft-local-http = { path = "../local-http" }
 meetingraft-domain = { path = "../domain" }
 meetingraft-glossary = { path = "../glossary" }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }

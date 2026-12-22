@@ -1061,11 +1061,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "meetingraft-local-http"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+]
+
+[[package]]
 name = "meetingraft-postcall"
 version = "0.1.0"
 dependencies = [
  "meetingraft-domain",
  "meetingraft-glossary",
+ "meetingraft-local-http",
  "mockito",
  "reqwest",
  "serde",
@@ -1112,6 +1120,7 @@ dependencies = [
 name = "meetingraft-sync"
 version = "0.1.0"
 dependencies = [
+ "meetingraft-local-http",
  "mockito",
  "reqwest",
  "serde",

@@ -128,10 +128,7 @@ impl HttpClient {
     ) -> Self {
         let base_url = base_url.into().trim().trim_end_matches('/').to_owned();
         let model = model.into().trim().to_owned();
-        let client = Client::builder()
-            .timeout(timeout)
-            .build()
-            .map_err(|error| error.to_string());
+        let client = local_http::client(&base_url, timeout);
 
         Self {
             base_url,
@@ -547,5 +544,16 @@ mod tests {
         let result = client.complete("sys", "user");
 
         assert_eq!(result, Err(LlmError::NotConfigured));
+    }
+}
+
+#[cfg(test)]
+mod privacy_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_remote_llm_before_transport() {
+        let http = HttpClient::new("https://example.invalid", "test");
+        assert!(http.client.is_err());
     }
 }

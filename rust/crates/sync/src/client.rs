@@ -44,7 +44,7 @@ impl SyncClient {
     }
 
     pub fn is_configured(&self) -> bool {
-        !self.base_url.is_empty()
+        local_http::validate(&self.base_url).is_ok()
     }
 
     pub fn health(&self) -> Result<(), SyncError> {
@@ -109,18 +109,13 @@ impl SyncClient {
         if self.base_url.is_empty() {
             Err(SyncError::NotConfigured)
         } else {
-            Ok(())
+            local_http::validate(&self.base_url).map_err(|e| SyncError::Transport(e.into()))
         }
     }
 
     fn http(&self) -> Result<&reqwest::blocking::Client, SyncError> {
         self.http
-            .get_or_init(|| {
-                reqwest::blocking::Client::builder()
-                    .timeout(std::time::Duration::from_secs(10))
-                    .build()
-                    .map_err(|error| error.to_string())
-            })
+            .get_or_init(|| local_http::client(&self.base_url, std::time::Duration::from_secs(10)))
             .as_ref()
             .map_err(|error| SyncError::Transport(error.clone()))
     }
@@ -265,5 +260,16 @@ mod tests {
         assert_eq!(models[0].provider_id, "home-llm");
         assert_eq!(models[0].model, "m1");
         assert_eq!(models[0].display_name, "One");
+    }
+}
+
+#[cfg(test)]
+mod privacy_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_remote_backend_before_transport() {
+        let client = SyncClient::new("https://example.invalid", "");
+        assert!(client.ensure_configured().is_err());
     }
 }

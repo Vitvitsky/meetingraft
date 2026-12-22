@@ -1,0 +1,10 @@
+[package]
+name = "meetingraft-local-http"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "local_http"
+
+[dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
