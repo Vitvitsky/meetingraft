@@ -196,7 +196,7 @@ final class MeetingsViewModelTests: XCTestCase {
         let follow = makeArtifact(
             id: "f1", meetingId: "abcd1234-rest", kind: .followUp, body: "fu", createdAtMs: 15
         )
-        let core = MeetingsCoreSpy(finalTranscript: transcript, artifacts: [briefOld, briefNew, follow])
+        let core = MeetingsCoreSpy(finalTranscript: transcript, artifacts: [briefOld, briefNew, follow, makeArtifact(id: "a1", meetingId: "abcd1234-rest", body: "notes", createdAtMs: 30, agenda: true)])
         let vm = MeetingsViewModel(core: core)
 
         let result = vm.exportMarkdown(
@@ -208,7 +208,9 @@ final class MeetingsViewModelTests: XCTestCase {
         guard case let .success(ok) = result else {
             return XCTFail("\(result)")
         }
-        XCTAssertEqual(ok.writtenFileNames.count, 3)
+        XCTAssertEqual(ok.writtenFileNames.count, 4)
+        let agenda = try XCTUnwrap(ok.writtenFileNames.first { $0.contains("agenda") })
+        XCTAssertEqual(try String(contentsOf: dir.appendingPathComponent(agenda), encoding: .utf8), "notes")
         XCTAssertFalse(vm.exportStatusMessage.isEmpty)
         let briefFileName = try XCTUnwrap(ok.writtenFileNames.first { $0.contains("brief") })
         let briefURL = dir.appendingPathComponent(briefFileName)
@@ -364,13 +366,13 @@ final class MeetingsViewModelTests: XCTestCase {
         kind: FfiArtifactKind = .brief,
         body: String = "# Brief",
         createdAtMs: UInt64 = 1_754_159_400_000,
-        isStale: Bool = false
+        isStale: Bool = false, agenda: Bool = false
     ) -> FfiArtifact {
         FfiArtifact(
             id: id,
             meetingId: meetingId,
             kind: kind,
-            templateId: kind == .followUp ? "follow-up.v1" : "brief.v1",
+            templateId: agenda ? "manual.agenda" : (kind == .followUp ? "follow-up.v1" : "brief.v1"),
             bodyMarkdown: body,
             createdAtMs: createdAtMs,
             isStale: isStale,
@@ -543,6 +545,10 @@ private final class MeetingsCoreSpy: MeetingsCoreProviding, @unchecked Sendable 
             artifacts = artifactsAfterGenerate
         }
         return artifacts
+    }
+
+    func generateCloudArtifact(source _: FfiFinalTranscript, kind _: FfiArtifactKind, provider _: String, model _: String, apiKey _: String) -> FfiGenerateArtifactResult {
+        preconditionFailure("Локальная генерация не должна обращаться в облако")
     }
 
     func generateArtifact(

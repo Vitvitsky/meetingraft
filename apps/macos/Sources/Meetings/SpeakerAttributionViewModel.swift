@@ -166,6 +166,14 @@ final class SpeakerAttributionViewModel {
         !segments.isEmpty
     }
 
+    func filteredSegments(_ query: String, channel: String = "") -> [FfiFinalSegment] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return segments.filter {
+            guard channel.isEmpty || $0.channel == channel else { return false }
+            return term.isEmpty || $0.text.localizedCaseInsensitiveContains(term) || $0.speakerName.localizedCaseInsensitiveContains(term)
+        }
+    }
+
     var canAssign: Bool {
         version != nil && !segments.isEmpty
     }

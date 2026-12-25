@@ -15,6 +15,8 @@ struct LiveCaptionsView: View {
     var body: some View {
         VStack(spacing: Theme.Space.md) {
             PageTitle(isLive ? "Recording" : "New meeting") {
+                Toggle("Agenda", isOn: $viewModel.showsAgenda).toggleStyle(.button)
+
                 if isLive {
                     Button("Stop recording", systemImage: "stop.fill") {
                         viewModel.stopLive(capture: capture)
@@ -31,6 +33,21 @@ struct LiveCaptionsView: View {
                 }
             }
             .layoutPriority(1)
+            if !isLive {
+                TextField("Meeting title", text: $viewModel.meetingTitle)
+                    .font(Theme.Text.row)
+                    .textFieldStyle(.plain)
+                    .padding(Theme.Space.sm)
+                    .outlinedPanel()
+            } else if !viewModel.meetingTitle.isEmpty {
+                Text(viewModel.meetingTitle).font(Theme.Text.title).lineLimit(1)
+            }
+            if !viewModel.agendaError.isEmpty {
+                HStack {
+                    Text(viewModel.agendaError).foregroundStyle(Theme.error)
+                    Button("Retry saving notes") { viewModel.savePendingAgenda() }
+                }
+            }
             VStack(spacing: 0) {
                 header
                 levelMeter
@@ -38,13 +55,18 @@ struct LiveCaptionsView: View {
             .background(Theme.surface)
             .outlinedPanel()
             .layoutPriority(1)
-            VStack(spacing: 0) {
-                controls
-                Divider().overlay(Theme.outline)
-                captionStage
-                statusBar
+            HStack(alignment: .top, spacing: Theme.Space.md) {
+                if viewModel.showsAgenda {
+                    MeetingAgenda(items: $viewModel.agenda)
+                }
+                VStack(spacing: 0) {
+                    controls
+                    Divider().overlay(Theme.outline)
+                    captionStage
+                    statusBar
+                }
+                .outlinedPanel()
             }
-            .outlinedPanel()
             if let error = capture.lastError {
                 Text(error)
                     .font(Theme.Text.body)

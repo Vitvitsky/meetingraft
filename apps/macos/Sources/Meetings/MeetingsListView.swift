@@ -10,8 +10,8 @@ struct MeetingsListView: View {
     let core: MeetingCore
 
     let isRecording: Bool
+    @Binding var selectedMeeting: FfiMeetingSummary?
     let openCaptions: () -> Void
-    @State private var selectedMeeting: FfiMeetingSummary?
     @State private var renaming: FfiMeetingSummary?
     @State private var renameDraft = ""
     @State private var pendingDeletion: FfiMeetingSummary?
@@ -30,9 +30,6 @@ struct MeetingsListView: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(Theme.accent)
                     .keyboardShortcut("[", modifiers: .command)
-                    Text(viewModel.displayTitle(for: meeting))
-                        .font(Theme.Text.page)
-                        .lineLimit(1)
                     MeetingDetailView(meeting: meeting, viewModel: viewModel, core: core)
                 }
             } else {

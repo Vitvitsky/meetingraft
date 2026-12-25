@@ -9,6 +9,7 @@ struct AppShellView: View {
     @Environment(TranslationSettingsStore.self) private var translationStore
     @Environment(ProviderSettingsStore.self) private var providerStore
     @State private var selection: AppDestination = .meetings
+    @State private var completedMeeting: FfiMeetingSummary?
     @State private var captionsViewModel: LiveCaptionsViewModel
     @State private var captureCoordinator: AudioCaptureCoordinator
     @State private var glossaryViewModel: GlossaryViewModel
@@ -63,6 +64,9 @@ struct AppShellView: View {
         // внизу экрана просто некуда поместиться.
         .frame(minWidth: 880, minHeight: 560)
         .preferredColorScheme(appearanceStore.colorScheme)
+        .onChange(of: selection) { _, destination in
+            if destination != .meetings { completedMeeting = nil }
+        }
         .focusedValue(\.startCaptions) {
             startDemoCaptions()
         }
@@ -85,6 +89,13 @@ struct AppShellView: View {
         // можно поменять посреди сессии, и решение должно пересчитаться.
         .onChange(of: captureCoordinator.isRecording) { _, isRecording in
             recordingBridge.setRecording(isRecording)
+            if !isRecording, selection == .liveCaptions, captureCoordinator.lastError == nil,
+               captionsViewModel.agendaError.isEmpty, let id = captureCoordinator.sessionId
+            {
+                meetingsViewModel.reload()
+                completedMeeting = meetingsViewModel.meetings.first { $0.id == id }
+                selection = .meetings
+            }
             applyPresence()
         }
         .onAppear {
@@ -160,7 +171,7 @@ struct AppShellView: View {
                 primaryLanguage: languageStore.primary
             )
         case .meetings:
-            MeetingsListView(viewModel: meetingsViewModel, core: core, isRecording: captureCoordinator.isRecording) {
+            MeetingsListView(viewModel: meetingsViewModel, core: core, isRecording: captureCoordinator.isRecording, selectedMeeting: $completedMeeting) {
                 selection = .liveCaptions
             }
         case .glossary:

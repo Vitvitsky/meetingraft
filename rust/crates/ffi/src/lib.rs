@@ -3002,6 +3002,86 @@ impl MeetingCore {
         .unwrap_or_default()
     }
 
+    /// Заметки ведущего не зависят от версии распознавания. Сохраняются
+    /// как отдельные локальные итоги и удаляются вместе со встречей.
+    pub fn save_agenda(&self, meeting_id: String, markdown: String) -> String {
+        if markdown.trim().is_empty() {
+            return "Пустая повестка".into();
+        }
+        let mut guard = self.inner.lock().expect("meeting core poisoned");
+        let mut artifact = make_artifact(&meeting_id, ArtifactKind::Brief, &markdown, now_ms());
+        artifact.template_id = "manual.agenda".into();
+        artifact.id = Uuid::new_v4().to_string();
+        write_store(&mut guard, |store| store.insert_artifact(&artifact))
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default()
+    }
+
+    /// Разовый запрос к выбранному облаку. Проверяем, что с подтверждения
+    /// текст не изменился. Ключ в состоянии ядра не сохраняется.
+    pub fn generate_cloud_artifact(
+        &self,
+        source: FfiFinalTranscript,
+        kind: FfiArtifactKind,
+        provider: String,
+        model: String,
+        api_key: String,
+    ) -> FfiGenerateArtifactResult {
+        let fail = |error: String| FfiGenerateArtifactResult {
+            artifact: empty_artifact(),
+            error,
+        };
+        let guard = self.inner.lock().expect("meeting core poisoned");
+        let transcript = match read_store(&guard, |store| {
+            store.get_final_transcript(&source.meeting_id)
+        }) {
+            Ok(Some(current))
+                if current.version == source.version
+                    && current.body_markdown == source.body_markdown
+                    && !source.body_markdown.trim().is_empty() =>
+            {
+                current
+            }
+            _ => {
+                return fail(
+                    "Расшифровка изменилась или недоступна. Откройте встречу заново".into(),
+                );
+            }
+        };
+        let primary = guard.language_policy.primary;
+        drop(guard);
+        let (kind, (system, user)) = match kind {
+            FfiArtifactKind::Brief => (
+                ArtifactKind::Brief,
+                brief_prompts(&source.body_markdown, primary),
+            ),
+            FfiArtifactKind::FollowUp => (
+                ArtifactKind::FollowUp,
+                follow_up_prompts(&source.body_markdown, primary),
+            ),
+        };
+        let body =
+            match postcall::cloud::cloud_completion(&provider, &model, &api_key, &system, &user) {
+                Ok(body) => body,
+                Err(error) => return fail(error),
+            };
+        let template = format!("cloud.{provider}.{model}");
+        let mut guard = self.inner.lock().expect("meeting core poisoned");
+        store_generated_artifact(
+            &mut guard,
+            &source.meeting_id,
+            GeneratedArtifact {
+                kind,
+                body: &body,
+                generated_at_ms: now_ms(),
+                template_id: Some(&template),
+                source: &transcript,
+                note: None,
+            },
+        )
+    }
+
     /// Сгенерировать и сохранить локальный артефакт из final transcript.
     pub fn generate_artifact(
         &self,
@@ -6151,6 +6231,29 @@ mod tests {
             "ожидалась ошибка записи хвоста, получено: {error:?}"
         );
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cloud_requires_the_exact_approved_source_and_agenda_stays_separate() {
+        let (root, id, core) = seed_and_generate("explicit-cloud");
+        let mut source = core.get_final_transcript(id.clone());
+        source.body_markdown.push_str("changed");
+        let result = core.generate_cloud_artifact(
+            source,
+            FfiArtifactKind::Brief,
+            "invalid".into(),
+            "m".into(),
+            String::new(),
+        );
+        assert!(result.error.contains("изменилась"));
+        assert!(core.list_artifacts(id.clone()).is_empty());
+        assert!(!core.save_agenda(id.clone(), "  ".into()).is_empty());
+        assert!(core.save_agenda(id.clone(), "## Задачи".into()).is_empty());
+        let items = core.list_artifacts(id);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].template_id, "manual.agenda");
+        assert_eq!(items[0].source_version, 0);
         let _ = std::fs::remove_dir_all(&root);
     }
 

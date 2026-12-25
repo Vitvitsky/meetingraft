@@ -270,6 +270,10 @@ private final class LibraryCoreSpy: MeetingsCoreProviding, @unchecked Sendable {
         ""
     }
 
+    func generateCloudArtifact(source _: FfiFinalTranscript, kind _: FfiArtifactKind, provider _: String, model _: String, apiKey _: String) -> FfiGenerateArtifactResult {
+        preconditionFailure("Локальная генерация не должна обращаться в облако")
+    }
+
     func generateArtifact(meetingId _: String, kind _: FfiArtifactKind) -> FfiGenerateArtifactResult {
         FfiGenerateArtifactResult(
             artifact: FfiArtifact(

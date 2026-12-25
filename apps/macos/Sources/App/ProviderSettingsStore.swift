@@ -14,11 +14,17 @@ final class ProviderSettingsStore {
 
     var llmEngine: LlmEngine = .builtinTemplates {
         didSet {
-            if !llmEngine.isAvailable {
-                llmEngine = .builtinTemplates
+            guard oldValue != llmEngine else { return }
+            // Не переносим адрес, модель или ключ между провайдерами.
+            if let preset = llmEngine.preset {
+                llmModelId = defaults.string(forKey: modelKey) ?? preset.model
+                llmBaseUrl = llmEngine.needsUrl ? defaults.string(forKey: urlKey) ?? preset.url : ""
             }
         }
     }
+
+    private var modelKey: String { "llm.model." + llmEngine.rawValue }
+    private var urlKey: String { "llm.url." + llmEngine.rawValue }
 
     /// Общий backend (ADR-007 jobs).
     var apiBaseUrl: String = "http://127.0.0.1:8080"
@@ -27,8 +33,22 @@ final class ProviderSettingsStore {
     var apiConnectionMessage: String = ""
     var apiConnectionOk: Bool?
     /// Base URL локального Ollama или OpenAI-compatible сервера.
-    var llmBaseUrl: String = "http://127.0.0.1:11434"
-    var llmModelId: String = "gemma2"
+    var llmBaseUrl: String = "http://127.0.0.1:11434" {
+        didSet {
+            if llmEngine.needsUrl, let url = URL(string: llmBaseUrl), url.user == nil, url.password == nil, url.query == nil, url.fragment == nil, ["localhost", "127.0.0.1", "[::1]"].contains(url.host) {
+                defaults.set(llmBaseUrl, forKey: urlKey)
+            }
+        }
+    }
+
+    var llmModelId: String = "gemma2" {
+        didSet {
+            if llmEngine.needsModel {
+                defaults.set(llmModelId, forKey: modelKey)
+            }
+        }
+    }
+
     /// `provider_id` из backend registry (GET /v1/models); для local LLM — `"default"`.
     var llmProviderId: String = "default"
     /// Каталог моделей с backend; пусто до «Обновить» или при ошибке API.
@@ -99,8 +119,8 @@ final class ProviderSettingsStore {
         switch llmEngine {
         case .backend:
             !backendLlmModels.isEmpty
-        case .builtinTemplates, .ollama, .openaiCompat:
-            true
+        case .builtinTemplates: true
+        default: !llmModelId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
 
@@ -116,6 +136,8 @@ final class ProviderSettingsStore {
             String(localized: "Built from Final · currently: built-in templates (no LLM)")
         case .ollama:
             String(localized: "Built from Final · LLM: Ollama (\(llmModelId))")
+        case .lmStudio, .openAI, .claude, .gemini, .deepSeek:
+            llmEngine.displayName + " · " + llmModelId
         case .openaiCompat:
             String(localized: "Built from Final · LLM: OpenAI-compatible (\(llmModelId))")
         case .backend:
@@ -246,14 +268,37 @@ enum LlmEngine: String, CaseIterable, Identifiable, Hashable, Sendable {
     case ollama
     case openaiCompat = "openai_compat"
     case backend
+    case lmStudio
+    case openAI = "openai"
+    case claude
+    case gemini
+    case deepSeek = "deepseek"
 
-    var id: String {
-        rawValue
+    var id: String { rawValue }
+    var isAvailable: Bool { true }
+    var isCloud: Bool {
+        switch self {
+        case .openAI, .claude, .gemini, .deepSeek: true
+        default: false
+        }
     }
 
-    var isAvailable: Bool {
+    /// Пересбор и перевод никогда не получают облачный маршрут.
+    var localCode: String {
+        if isCloud { return LlmEngine.builtinTemplates.rawValue }
+        return self == .lmStudio ? LlmEngine.openaiCompat.rawValue : rawValue
+    }
+
+    var preset: (model: String, url: String)? {
         switch self {
-        case .builtinTemplates, .ollama, .openaiCompat, .backend: true
+        case .ollama: ("gemma2", "http://127.0.0.1:11434")
+        case .lmStudio: ("local-model", "http://127.0.0.1:1234")
+        case .openaiCompat: ("local-model", "http://127.0.0.1:8000")
+        case .openAI: ("gpt-4.1-mini", "")
+        case .claude: ("claude-haiku-4-5", "")
+        case .gemini: ("gemini-helium", "")
+        case .deepSeek: ("deepseek-flash", "")
+        default: nil
         }
     }
 
@@ -263,6 +308,11 @@ enum LlmEngine: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .ollama: "Ollama"
         case .openaiCompat: "OpenAI-compatible"
         case .backend: "Backend LLM"
+        case .lmStudio: "LM Studio"
+        case .openAI: "OpenAI"
+        case .claude: "Claude"
+        case .gemini: "Gemini"
+        case .deepSeek: "DeepSeek"
         }
     }
 
@@ -274,7 +324,7 @@ enum LlmEngine: String, CaseIterable, Identifiable, Hashable, Sendable {
     var needsModel: Bool {
         switch self {
         case .builtinTemplates, .backend: false
-        case .ollama, .openaiCompat: true
+        default: true
         }
     }
 
@@ -283,9 +333,6 @@ enum LlmEngine: String, CaseIterable, Identifiable, Hashable, Sendable {
     }
 
     var needsUrl: Bool {
-        switch self {
-        case .builtinTemplates, .backend: false
-        case .ollama, .openaiCompat: true
-        }
+        self == .ollama || self == .openaiCompat || self == .lmStudio
     }
 }
