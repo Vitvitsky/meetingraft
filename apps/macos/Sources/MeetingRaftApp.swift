@@ -33,6 +33,8 @@ struct MeetingRaftApp: App {
                     detector.start()
                 }
         }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1200, height: 750)
         .commands {
             SessionCommands()
         }

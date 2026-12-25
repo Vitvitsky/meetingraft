@@ -63,6 +63,15 @@ final class MeetingsViewModel {
         }
     }
 
+    var matchingTitles: [FfiMeetingSummary] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return [] }
+        let withSnippets = Set(searchHits.map(\.meetingId))
+        return meetings.filter {
+            !withSnippets.contains($0.id) && displayTitle(for: $0).localizedCaseInsensitiveContains(term)
+        }
+    }
+
     private(set) var searchHits: [FfiSearchHit] = []
     private(set) var isSearching = false
     /// Фильтр по времени; на поиск не влияет — искать логично по всему.

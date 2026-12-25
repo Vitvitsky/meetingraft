@@ -109,6 +109,23 @@ final class MeetingsLibraryTests: XCTestCase {
         XCTAssertEqual(viewModel.meetings.count, 1)
     }
 
+    func testTitleMatchesWithoutDuplicateTranscriptResults() async {
+        let core = LibraryCoreSpy()
+        core.meetings = [
+            makeMeeting(id: "m1", title: "Релиз API"),
+            makeMeeting(id: "m2", title: "Пилот API"),
+            makeMeeting(id: "m3", title: "Дейли"),
+        ]
+        core.searchHits = [FfiSearchHit(meetingId: "m1", kind: "final", refId: "1", snippet: "API")]
+        let model = MeetingsViewModel(core: core, searchDebounceNanoseconds: 0)
+        model.reload()
+        model.query = "  api "
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(model.matchingTitles.map(\.id), ["m2"])
+        model.query = ""
+        XCTAssertTrue(model.matchingTitles.isEmpty)
+    }
+
     /// Дебаунс схлопывает серию нажатий в один запрос.
     func testSearchDebouncesRapidTyping() async {
         let core = LibraryCoreSpy()
