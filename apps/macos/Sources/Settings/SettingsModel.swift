@@ -199,7 +199,7 @@ final class SettingsModel {
     func applyProviderConfig(_ providerStore: ProviderSettingsStore) {
         core?.setApiConfig(baseUrl: providerStore.apiBaseUrl, token: providerStore.apiToken)
         core?.setLlmConfig(
-            engineCode: providerStore.llmEngine.rawValue,
+            engineCode: providerStore.llmEngine.localCode,
             modelId: providerStore.llmModelId,
             baseUrl: providerStore.llmBaseUrl,
             providerId: providerStore.llmProviderId

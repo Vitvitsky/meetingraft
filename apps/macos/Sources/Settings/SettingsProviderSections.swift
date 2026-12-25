@@ -252,7 +252,7 @@ struct LlmSettingsSection: View {
         VStack(alignment: .leading, spacing: Theme.Space.md) {
             SettingsRow(
                 title: String(localized: "Engine"),
-                caption: String(localized: "Used for briefs, follow-ups and transcript polish.")
+                caption: providerStore.llmEngine.isCloud ? String(localized: "Cloud summaries and emails require confirmation each time. Audio stays on this Mac.") : String(localized: "Used for briefs, follow-ups and transcript polish.")
             ) {
                 Picker("", selection: Bindable(providerStore).llmEngine) {
                     ForEach(providerStore.llmEngines) { engine in
@@ -280,6 +280,10 @@ struct LlmSettingsSection: View {
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 240)
                 }
+            }
+
+            if providerStore.llmEngine.isCloud {
+                CredentialForm(engine: providerStore.llmEngine).id(providerStore.llmEngine)
             }
 
             if providerStore.llmEngine.needsBackendModelPicker {
@@ -627,5 +631,43 @@ struct VoiceMemorySection: View {
             .help("Delete this person's voiceprint")
         }
         .padding(.vertical, Theme.Space.xxs)
+    }
+}
+
+private struct CredentialForm: View {
+    let engine: LlmEngine
+    @State private var key = ""
+    @State private var status = ""
+    @State private var deleting = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.sm) {
+            Label(engine.displayName, systemImage: "cloud")
+                .font(Theme.Text.title)
+            SecureField(String(localized: "API key"), text: $key)
+            HStack {
+                Button("Save to Keychain") {
+                    status = CloudCredentials.save(key, for: engine)
+                        ? String(localized: "Key saved on this Mac")
+                        : String(localized: "Keychain operation failed")
+                    key = ""
+                }
+                .buttonStyle(.themedPrimary)
+                .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Remove key", role: .destructive) { deleting = true }
+                    .confirmationDialog("Remove this API key?", isPresented: $deleting) {
+                        Button("Remove key", role: .destructive) {
+                            status = CloudCredentials.remove(engine)
+                                ? String(localized: "Key removed")
+                                : String(localized: "Keychain operation failed")
+                            key = ""
+                        }
+                    }
+            }
+            Text(status.isEmpty ? String(localized: "Leave blank to keep the saved key. The app starts in local mode.") : status)
+                .foregroundStyle(Theme.textSecondary)
+        }
+        .padding(Theme.Space.md)
+        .outlinedPanel()
     }
 }

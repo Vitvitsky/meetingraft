@@ -9,7 +9,8 @@ struct MeetingDetailView: View {
     @Environment(ProviderSettingsStore.self) private var providerStore
     @Environment(SessionLanguageStore.self) private var languageStore
 
-    @State private var section: MeetingDetailSection = .live
+    @State private var section: MeetingDetailSection = .artifacts
+    @State private var approval: CloudRequest?
     @State private var confirmingAudioDeletion = false
     @State private var rebuild: FinalRebuildViewModel
     @State private var attribution: SpeakerAttributionViewModel
@@ -22,23 +23,59 @@ struct MeetingDetailView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Picker("Section", selection: $section) {
-                ForEach(MeetingDetailSection.allCases) { section in
-                    Text(section.title).tag(section)
+        VStack(alignment: .leading, spacing: Theme.Space.sm) {
+            HStack(spacing: Theme.Space.sm) {
+                Text(viewModel.displayTitle(for: meeting))
+                    .font(Theme.Text.page)
+                    .lineLimit(1)
+                    .help(viewModel.displayTitle(for: meeting))
+                Spacer()
+                Button("Create email", systemImage: "envelope") {
+                    generate(.followUp)
                 }
+                .buttonStyle(.themedPrimary)
+                .disabled(!canGenerateArtifacts || viewModel.isGeneratingArtifact)
+                Menu {
+                    Button("Export to Markdown") { exportMarkdown() }
+                    Button("Choose folder…") { chooseExportFolderAndExport() }
+                } label: {
+                    Label("Export", systemImage: "square.and.arrow.up")
+                }
+                .fixedSize()
+                .help(exportHelp)
+                .disabled(viewModel.finalTranscript == nil)
             }
-            .pickerStyle(.segmented)
-            .padding()
-
-            Divider()
-
-            audioRow
-                .padding(.horizontal)
-                .padding(.vertical, Theme.Space.xs)
-
-            Divider()
-
+            HStack {
+                HStack(spacing: 0) {
+                    ForEach([MeetingDetailSection.artifacts, .final, .speakers]) { tab in
+                        Button(tab.title) { section = tab }
+                            .buttonStyle(.plain)
+                            .font(Theme.Text.navigation)
+                            .padding(.horizontal, Theme.Space.sm)
+                            .padding(.vertical, Theme.Space.xs)
+                            .foregroundStyle(section == tab ? Theme.textOnStatus : Theme.textPrimary)
+                            .background(section == tab ? Theme.accent : .clear, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+                            .accessibilityAddTraits(section == tab ? .isSelected : [])
+                    }
+                }
+                .padding(Theme.Space.xxs)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md))
+                Spacer()
+                Menu {
+                    Button(MeetingDetailSection.live.title) { section = .live }
+                    Button(MeetingDetailSection.compare.title) { section = .compare }
+                    Divider()
+                    audioRow
+                } label: {
+                    Label("More", systemImage: "ellipsis.circle")
+                }.fixedSize()
+            }
+            if !viewModel.exportStatusMessage.isEmpty {
+                Text(viewModel.exportStatusMessage).font(Theme.Text.bodySmall).textSelection(.enabled)
+            }
+            if section == .live || section == .compare {
+                Text(section.title).font(Theme.Text.title)
+            }
             switch section {
             case .live:
                 liveCaptions
@@ -52,7 +89,11 @@ struct MeetingDetailView: View {
                 artifacts
             }
         }
-        .navigationTitle(viewModel.displayTitle(for: meeting))
+        .sheet(item: $approval) { request in
+            CloudApprovalView(request: request) {
+                Task { await viewModel.generateApproved(request) }
+            }
+        }
         .onAppear {
             applyProviderConfig()
             viewModel.reload(meetingId: meeting.id)
@@ -103,6 +144,7 @@ struct MeetingDetailView: View {
         ) {
             Button("Delete recording", role: .destructive) {
                 viewModel.deleteAudio(meetingId: meeting.id)
+                reloadAttribution()
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -241,15 +283,17 @@ struct MeetingDetailView: View {
 
     private var finalTranscript: some View {
         VStack(spacing: 0) {
-            provenanceBanner(finalProvenance)
-            rebuildBar
+            HStack {
+                if !viewModel.finalVersions.isEmpty { finalVersionPicker }
+                rebuildBar
+            }
+            if !rebuild.provenance.isEmpty { provenanceBanner(finalProvenance) }
             if viewModel.finalVersions.isEmpty {
                 ContentUnavailableView(
                     "No final transcript available",
                     systemImage: "doc.text.magnifyingglass"
                 )
             } else {
-                finalVersionPicker
                 Divider()
                 finalBody
             }
@@ -261,7 +305,7 @@ struct MeetingDetailView: View {
     @ViewBuilder
     private var finalBody: some View {
         if attribution.hasSegments {
-            FinalSegmentsView(viewModel: attribution)
+            FinalSegmentsView(viewModel: attribution).id(viewModel.effectiveFinalVersion)
         } else {
             VStack(spacing: 0) {
                 noSegmentsNote
@@ -283,7 +327,7 @@ struct MeetingDetailView: View {
     /// приложения не видна — значит, её надо назвать.
     private var noSegmentsNote: some View {
         Label(
-            "This version was assembled from live captions: it has no lines, so editing text and playback are unavailable. Rebuilding Final gives them — the button above.",
+            attribution.audioAvailable ? String(localized: "This version was assembled from live captions: it has no lines, so editing text and playback are unavailable. Rebuilding Final gives them — the button above.") : String(localized: "No audio available for rebuilding or playback."),
             systemImage: "info.circle"
         )
         .font(Theme.Text.caption)
@@ -307,7 +351,7 @@ struct MeetingDetailView: View {
                 ProgressView(value: rebuild.fraction)
                     .frame(width: 140)
                 Button("Cancel") { rebuild.cancel() }
-            } else {
+            } else if attribution.audioAvailable {
                 Button("Rebuild Final", systemImage: "arrow.clockwise") {
                     rebuild.start(meetingId: meeting.id)
                 }
@@ -391,46 +435,37 @@ struct MeetingDetailView: View {
         return date.formatted(date: .numeric, time: .shortened)
     }
 
+    private func generate(_ kind: FfiArtifactKind) {
+        section = .artifacts
+        applyProviderConfig()
+        viewModel.reload(meetingId: meeting.id)
+        if providerStore.llmEngine.isCloud {
+            guard let source = viewModel.finalTranscript else { return }
+            approval = CloudRequest(source: source, kind: kind, engine: providerStore.llmEngine, model: providerStore.llmModelId)
+        } else {
+            Task { await viewModel.generate(meetingId: meeting.id, kind: kind) }
+        }
+    }
+
     private var artifacts: some View {
         VStack(spacing: 0) {
-            provenanceBanner(providerStore.artifactsPipelineCaption)
-
-            HStack {
-                Button("Generate Brief", systemImage: "doc.text") {
-                    applyProviderConfig()
-                    Task { await viewModel.generate(meetingId: meeting.id, kind: .brief) }
-                }
-                .help(generateHelp)
-                .disabled(!canGenerateArtifacts || viewModel.isGeneratingArtifact)
-                Button("Generate Follow-up", systemImage: "envelope") {
-                    applyProviderConfig()
-                    Task { await viewModel.generate(meetingId: meeting.id, kind: .followUp) }
-                }
-                .help(generateHelp)
-                .disabled(!canGenerateArtifacts || viewModel.isGeneratingArtifact)
-                Button("Export to Markdown", systemImage: "square.and.arrow.up") {
-                    exportMarkdown()
-                }
-                .help(exportHelp)
-                .disabled(viewModel.finalTranscript == nil)
-                Button("Choose folder…") {
-                    chooseExportFolderAndExport()
-                }
-                .help("Choose a folder and export")
-                .disabled(viewModel.finalTranscript == nil)
-                // Генерация больше не морозит окно, поэтому ожидание надо
-                // показать: иначе нажатие выглядит как ничего не сделавшее.
-                if viewModel.isGeneratingArtifact {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("Generating…")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+            HStack(spacing: Theme.Space.sm) {
+                let icon = providerStore.llmEngine.isCloud ? "cloud" : "desktopcomputer"
+                Label(providerStore.artifactsPipelineCaption, systemImage: icon)
+                    .font(Theme.Text.body)
+                    .foregroundStyle(Theme.textSecondary)
                 Spacer()
+                if viewModel.isGeneratingArtifact {
+                    ProgressView().controlSize(.small)
+                    Text("Generating…")
+                } else {
+                    Button("Generate Brief", systemImage: "text.document") { generate(.brief) }
+                        .buttonStyle(.themedSecondary)
+                        .help(generateHelp)
+                        .disabled(!canGenerateArtifacts)
+                }
             }
-            .padding()
-
+            .padding(.vertical, Theme.Space.xs)
             if let catalogHelp = backendCatalogGenerateHelp {
                 Text(catalogHelp)
                     .font(.caption)
@@ -440,57 +475,17 @@ struct MeetingDetailView: View {
                     .padding(.bottom, 8)
             }
 
-            if !viewModel.exportStatusMessage.isEmpty {
-                Text(viewModel.exportStatusMessage)
-                    .font(.caption)
-                    .foregroundStyle(exportStatusColor)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal)
-                    .padding(.bottom, 8)
-                    .textSelection(.enabled)
-            }
-
-            Divider()
-
-            HSplitView {
-                List(viewModel.artifacts, id: \.id) { artifact in
-                    Button {
-                        viewModel.selectArtifact(artifact)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 4) {
-                                Text(artifactTitle(artifact.kind))
-                                    .font(.headline)
-                                // Видно до открытия: иначе расхождение
-                                // находится только случайным кликом.
-                                if artifact.isStale {
-                                    Image(systemName: "exclamationmark.triangle.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(Theme.warning)
-                                        .help("Built before the transcript was edited")
-                                }
-                            }
-                            Text(artifactDate(artifact.createdAtMs))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+            if viewModel.artifacts.isEmpty {
+                ContentUnavailableView {
+                    Label("Meeting summary", systemImage: "text.document")
+                } description: {
+                    Text("Generate a brief from the latest transcript or review the speaker labels first.")
+                } actions: {
+                    Button("Review transcript") { section = .final }
+                        .buttonStyle(.themedSecondary)
                 }
-                .frame(minWidth: 180, idealWidth: 220)
-                .overlay {
-                    if viewModel.artifacts.isEmpty {
-                        ContentUnavailableView(
-                            "No artifacts",
-                            systemImage: "doc.badge.plus"
-                        )
-                    }
-                }
-
+            } else {
                 artifactBody
-                    .frame(minWidth: 320)
             }
         }
     }
@@ -551,8 +546,16 @@ struct MeetingDetailView: View {
         if let artifact = viewModel.selectedArtifact {
             VStack(spacing: 0) {
                 HStack {
-                    Text(artifactTitle(artifact.kind))
-                        .font(.headline)
+                    Menu {
+                        ForEach(viewModel.artifacts, id: \.id) { saved in
+                            Button(artifactTitle(saved) + " · " + artifactDate(saved.createdAtMs)) {
+                                viewModel.selectArtifact(saved)
+                            }
+                        }
+                    } label: {
+                        Text(artifactTitle(artifact) + " · " + artifactDate(artifact.createdAtMs))
+                    }
+                    .fixedSize()
                     Spacer()
                     Button("Copy", systemImage: "doc.on.doc") {
                         copy(artifact.bodyMarkdown)
@@ -567,10 +570,7 @@ struct MeetingDetailView: View {
                 Divider()
 
                 ScrollView {
-                    Text(markdown(artifact.bodyMarkdown))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
+                    SummaryBlocks(markdown: artifact.bodyMarkdown)
                 }
             }
         } else {
@@ -599,8 +599,7 @@ struct MeetingDetailView: View {
             }
             Spacer()
             Button("Rebuild") {
-                applyProviderConfig()
-                Task { await viewModel.generate(meetingId: meeting.id, kind: artifact.kind) }
+                generate(artifact.kind)
             }
             .disabled(!canGenerateArtifacts || viewModel.isGeneratingArtifact)
         }
@@ -634,7 +633,7 @@ struct MeetingDetailView: View {
         viewModel.applyProviderConfig(
             apiBaseUrl: providerStore.apiBaseUrl,
             apiToken: providerStore.apiToken,
-            llmEngineCode: providerStore.llmEngine.rawValue,
+            llmEngineCode: providerStore.llmEngine.localCode,
             llmModelId: providerStore.llmModelId,
             llmBaseUrl: providerStore.llmBaseUrl,
             llmProviderId: providerStore.llmProviderId,
@@ -646,12 +645,13 @@ struct MeetingDetailView: View {
         (try? AttributedString(markdown: source)) ?? AttributedString(source)
     }
 
-    private func artifactTitle(_ kind: FfiArtifactKind) -> String {
-        switch kind {
+    private func artifactTitle(_ artifact: FfiArtifact) -> String {
+        if artifact.templateId == "manual.agenda" { return String(localized: "Agenda") }
+        return switch artifact.kind {
         case .brief:
-            "Brief"
+            String(localized: "Meeting summary")
         case .followUp:
-            "Follow-up"
+            String(localized: "Follow-up")
         }
     }
 
@@ -680,15 +680,15 @@ private enum MeetingDetailSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .live:
-            "Live"
+            String(localized: "Live Captions")
         case .final:
-            "Final"
+            String(localized: "Transcript")
         case .compare:
-            "Compare"
+            String(localized: "Compare")
         case .speakers:
-            "Speakers"
+            String(localized: "Participants")
         case .artifacts:
-            "Artifacts"
+            String(localized: "Summary")
         }
     }
 }

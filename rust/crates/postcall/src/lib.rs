@@ -1,6 +1,7 @@
 //! Локальная сборка post-call транскриптов и артефактов.
 
 mod assemble;
+pub mod cloud;
 mod corrections;
 mod dedup;
 mod diff;

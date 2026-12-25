@@ -18,7 +18,7 @@ enum Theme {
     /// Фон окна.
     static let surfaceRoot = dynamic(light: 0xFFFFFF, dark: 0x0D0D0F)
     /// Панели и toolbar.
-    static let surface = dynamic(light: 0xF5F5F7, dark: 0x141416)
+    static let surface = dynamic(light: 0xF2F5FB, dark: 0x16191F)
     /// Карточки и приподнятые строки.
     static let surfaceElevated = dynamic(light: 0xFFFFFF, dark: 0x1C1C1F)
     /// Всплывающие панели.
@@ -30,11 +30,18 @@ enum Theme {
         lightOpacity: 0.72, darkOpacity: 0.19
     )
 
+    static let titleBar = dynamic(light: 0xEFF3F9, dark: 0x181B22)
+    static let footer = dynamic(light: 0xF7F9FE, dark: 0x14171E)
+    static let outline = dynamic(light: 0xCDD6E5, dark: 0x363E4D)
+    static let selected = dynamic(light: 0xD7E9FF, dark: 0x16385E)
+    static let selectedInk = dynamic(light: 0x0053B8, dark: 0x91C7FF)
+    static let rowHighlight = dynamic(light: 0xE5F1FF, dark: 0x1B2C43)
+
     // MARK: - Текст
 
-    static let textPrimary = dynamic(light: 0x1D1D1F, dark: 0xFFFFFF)
-    static let textSecondary = dynamic(light: 0x6E6E73, dark: 0xA1A1A6)
-    static let textTertiary = dynamic(light: 0x7C7C82, dark: 0x6E6E73)
+    static let textPrimary = dynamic(light: 0x15161A, dark: 0xF5F7FC)
+    static let textSecondary = dynamic(light: 0x525E70, dark: 0xB6C0D1)
+    static let textTertiary = dynamic(light: 0x637084, dark: 0x98A5B9)
     static let textDisabled = dynamic(light: 0xC7C7CC, dark: 0x48484D)
 
     // MARK: - Акцент и статусы
@@ -114,6 +121,9 @@ enum Theme {
     /// понравился ровно системный шрифт, а Inter увёл бы от него и добавил
     /// файл в бандл.
     enum Text {
+        static let page = Font.system(size: 28, weight: .bold)
+        static let navigation = Font.system(size: 15, weight: .medium)
+        static let row = Font.system(size: 16, weight: .semibold)
         static let caption = Font.system(size: 10, weight: .regular)
         static let bodySmall = Font.system(size: 12, weight: .regular)
         static let body = Font.system(size: 13, weight: .regular)
@@ -131,7 +141,19 @@ enum Theme {
 
     // MARK: - Метрика
 
+    enum Layout {
+        static let sidebar: CGFloat = 205
+        static let header: CGFloat = 55
+        static let footer: CGFloat = 50
+        static let field: CGFloat = 43
+        static let row: CGFloat = 75
+        static let navigationRow: CGFloat = 45
+        static let windowControls: CGFloat = 90
+    }
+
     enum Space {
+        static let page: CGFloat = 28
+        static let section: CGFloat = 20
         static let xxs: CGFloat = 4
         static let xs: CGFloat = 8
         static let sm: CGFloat = 12

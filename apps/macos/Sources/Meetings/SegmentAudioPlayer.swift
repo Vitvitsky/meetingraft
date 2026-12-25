@@ -13,6 +13,7 @@ final class SegmentAudioPlayer {
 
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
+    private var playbackID = UUID()
     private var isAttached = false
 
     /// `nil`, когда играть нечего: `sampleRate == 0` — это ответ ядра
@@ -46,8 +47,9 @@ final class SegmentAudioPlayer {
         return buffer
     }
 
-    func play(fragment: FfiAudioFragment) {
-        guard let buffer = Self.buffer(from: fragment) else { return }
+    @discardableResult
+    func play(fragment: FfiAudioFragment) -> Bool {
+        guard let buffer = Self.buffer(from: fragment) else { return false }
         stop()
         if !isAttached {
             engine.attach(node)
@@ -57,16 +59,22 @@ final class SegmentAudioPlayer {
         do {
             try engine.start()
         } catch {
-            return
+            return false
         }
+        let current = playbackID
         isPlaying = true
         node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            Task { @MainActor in self?.stop() }
+            Task { @MainActor in
+                guard self?.playbackID == current else { return }
+                self?.stop()
+            }
         }
         node.play()
+        return true
     }
 
     func stop() {
+        playbackID = UUID()
         if node.isPlaying {
             node.stop()
         }

@@ -1,13 +1,5 @@
 import SwiftUI
 
-/// Экран живых субтитров (ТЗ редизайна §4.1).
-///
-/// Порядок сверху вниз: шапка → субтитры по центру → управление →
-/// индикатор входа → строка состояния.
-///
-/// Главное отличие от прежней версии: содержимое экрана — речь, а не
-/// журнал событий. Счётчики чанков и caption-событий были дебажной
-/// телеметрией на первом плане; полный лог живёт в истории встречи.
 struct LiveCaptionsView: View {
     @Bindable var viewModel: LiveCaptionsViewModel
     @Bindable var capture: AudioCaptureCoordinator
@@ -21,30 +13,78 @@ struct LiveCaptionsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider().overlay(Theme.borderSubtle)
-            captionStage
-            Divider().overlay(Theme.borderSubtle)
-            // Нижняя часть неприкосновенна: у неё приоритет раскладки,
-            // поэтому длинная реплика ужимает ленту субтитров, а не
-            // выдавливает управление за край окна.
-            VStack(spacing: 0) {
-                controls
-                levelMeter
-                statusBar
+        VStack(spacing: Theme.Space.md) {
+            PageTitle(isLive ? "Recording" : "New meeting") {
+                Toggle("Agenda", isOn: $viewModel.showsAgenda).toggleStyle(.button)
+
+                if isLive {
+                    Button("Stop recording", systemImage: "stop.fill") {
+                        viewModel.stopLive(capture: capture)
+                    }
+                    .buttonStyle(.themedDestructive)
+                } else {
+                    Button("Start recording", systemImage: "mic.fill") {
+                        Task {
+                            await viewModel.startLive(capture: capture, translation: translationStore, stt: providerStore)
+                        }
+                    }
+                    .buttonStyle(.themedPrimary)
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
+                }
             }
             .layoutPriority(1)
+            if !isLive {
+                TextField("Meeting title", text: $viewModel.meetingTitle)
+                    .font(Theme.Text.row)
+                    .textFieldStyle(.plain)
+                    .padding(Theme.Space.sm)
+                    .outlinedPanel()
+            } else if !viewModel.meetingTitle.isEmpty {
+                Text(viewModel.meetingTitle).font(Theme.Text.title).lineLimit(1)
+            }
+            if !viewModel.agendaError.isEmpty {
+                HStack {
+                    Text(viewModel.agendaError).foregroundStyle(Theme.error)
+                    Button("Retry saving notes") { viewModel.savePendingAgenda() }
+                }
+            }
+            VStack(spacing: 0) {
+                header
+                levelMeter
+            }
+            .background(Theme.surface)
+            .outlinedPanel()
+            .layoutPriority(1)
+            HStack(alignment: .top, spacing: Theme.Space.md) {
+                if viewModel.showsAgenda {
+                    MeetingAgenda(items: $viewModel.agenda)
+                }
+                VStack(spacing: 0) {
+                    controls
+                    Divider().overlay(Theme.outline)
+                    captionStage
+                    statusBar
+                }
+                .outlinedPanel()
+            }
+            if let error = capture.lastError {
+                Text(error)
+                    .font(Theme.Text.body)
+                    .foregroundStyle(Theme.error)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+            }
         }
+        .padding(Theme.Space.page)
         .background(Theme.surfaceRoot)
-        .navigationTitle("Live Captions")
         .onAppear {
             viewModel.applyTranslationSettings(translationStore)
         }
-        // Уход с вкладки не останавливает запись: NavigationSplitView
-        // разрушает detail при переключении раздела, и запись обрывалась
+        // Уход с вкладки не останавливает запись: оболочка
+        // меняет содержимое при переключении раздела, и запись обрывалась
         // на полуслове у человека, который просто открыл глоссарий.
-        // Запись прекращает только явное действие — кнопка, меню, ⌘⇧R.
+        // Запись прекращает только явное действие — кнопка, меню, строка меню.
         // Демо-поток здесь свой: он живёт этим экраном и ничего не пишет.
         .onDisappear {
             viewModel.stopDemo()
@@ -127,7 +167,7 @@ struct LiveCaptionsView: View {
                 if lines.isEmpty {
                     Text(placeholder)
                         .font(Theme.Text.bodyLarge)
-                        .foregroundStyle(Theme.textTertiary)
+                        .foregroundStyle(Theme.textSecondary)
                 } else {
                     ForEach(lines) { line in
                         captionLine(line)
@@ -138,7 +178,7 @@ struct LiveCaptionsView: View {
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(Theme.Space.lg)
         }
-        .defaultScrollAnchor(.bottom)
+        .defaultScrollAnchor(lines.isEmpty ? .center : .bottom)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -182,24 +222,9 @@ struct LiveCaptionsView: View {
 
     private var controls: some View {
         HStack(spacing: Theme.Space.sm) {
-            if isLive {
-                Button(String(localized: "Stop recording")) {
-                    viewModel.stopLive(capture: capture)
-                }
-                .buttonStyle(.themedDestructive)
-            } else {
-                Button(String(localized: "Start recording")) {
-                    Task {
-                        await viewModel.startLive(
-                            capture: capture,
-                            translation: translationStore,
-                            stt: providerStore
-                        )
-                    }
-                }
-                .buttonStyle(.themedPrimary)
-            }
-
+            Label("Live Captions", systemImage: "captions.bubble")
+                .font(Theme.Text.row)
+            Spacer()
             Toggle(String(localized: "Translate"), isOn: Bindable(translationStore).enabled)
                 .toggleStyle(.switch)
                 .font(Theme.Text.body)
@@ -213,14 +238,6 @@ struct LiveCaptionsView: View {
                 }
                 .labelsHidden()
                 .frame(width: 140)
-            }
-            Spacer()
-
-            if let error = capture.lastError {
-                Text(error)
-                    .font(Theme.Text.bodySmall)
-                    .foregroundStyle(Theme.error)
-                    .lineLimit(1)
             }
         }
         .padding(.horizontal, Theme.Space.md)
@@ -240,12 +257,12 @@ struct LiveCaptionsView: View {
         }
         .padding(.horizontal, Theme.Space.md)
         .padding(.bottom, Theme.Space.sm)
-        .opacity(isLive ? 1 : 0.35)
     }
 
     private func channelMeter(_ name: LocalizedStringKey, level: Double, missing: Bool) -> some View {
         HStack(spacing: Theme.Space.sm) {
             Text(name)
+                .frame(minWidth: 130, alignment: .leading)
                 .foregroundStyle(Theme.textTertiary)
             if missing {
                 Label("No audio buffers", systemImage: "exclamationmark.triangle")
@@ -294,7 +311,7 @@ struct LiveCaptionsView: View {
     /// измеряется, а рисовать правдоподобное число — врать.
     private var engineDescription: String {
         switch capture.sttBackend {
-        case "whisper": "Whisper · on-device"
+        case "whisper": String(localized: "Whisper · on-device")
         case "mock": String(localized: "Placeholder engine — no model installed")
         default: String(localized: "Idle")
         }

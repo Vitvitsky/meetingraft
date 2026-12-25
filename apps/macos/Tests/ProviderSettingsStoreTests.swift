@@ -3,6 +3,34 @@ import XCTest
 
 @MainActor
 final class ProviderSettingsStoreTests: XCTestCase {
+    func testCloudPresetsAreIsolatedFromLocalPipeline() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ProviderSettingsStore(defaults: defaults)
+        store.llmEngine = .lmStudio
+        XCTAssertEqual(store.llmBaseUrl, "http://127.0.0.1:1234")
+        store.llmModelId = "my-local-model"
+        for engine in [LlmEngine.openAI, .claude, .deepSeek, .gemini] {
+            store.llmEngine = engine
+            XCTAssertTrue(engine.isCloud)
+            XCTAssertTrue(store.llmBaseUrl.isEmpty)
+            XCTAssertFalse(store.llmModelId.isEmpty)
+            XCTAssertEqual(engine.localCode, LlmEngine.builtinTemplates.rawValue)
+        }
+        XCTAssertEqual(ProviderSettingsStore(defaults: defaults).llmEngine, .builtinTemplates)
+        store.llmEngine = .lmStudio
+        XCTAssertEqual(store.llmModelId, "my-local-model")
+        store.llmEngine = .openaiCompat
+        XCTAssertEqual(store.llmBaseUrl, "http://127.0.0.1:8000")
+    }
+
+    func testAgendaSkipsEmptyQuestionsAndGroupsTasks() {
+        XCTAssertEqual(AgendaItem.summary([AgendaItem(question: " ")]), "")
+        let task = AgendaItem(question: " Q ", note: "A", outcome: .task)
+        XCTAssertEqual(AgendaItem.summary([AgendaItem(), task]), "## " + AgendaItem.Outcome.task.heading + "\n- Q — A")
+    }
+
     func testDefaultsAreLocalFinalAndBuiltinTemplates() {
         let store = ProviderSettingsStore()
         XCTAssertEqual(store.postCallStt, .localFinal)

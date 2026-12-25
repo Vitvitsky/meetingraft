@@ -14,6 +14,23 @@ final class LiveCaptionsViewModel {
     /// Почему перевод не включился, хотя переключатель включён.
     private(set) var translationIssue = ""
 
+    var meetingTitle = ""
+    var agenda = [AgendaItem()]
+    var showsAgenda = true
+    private(set) var agendaError = ""
+    private var unsavedSession: String?
+
+    func savePendingAgenda() {
+        guard let id = unsavedSession else { return }
+        let notes = AgendaItem.summary(agenda)
+        agendaError = notes.isEmpty ? "" : core.saveAgenda(meetingId: id, markdown: notes)
+        if agendaError.isEmpty {
+            agenda = [AgendaItem()]
+            meetingTitle = ""
+            unsavedSession = nil
+        }
+    }
+
     private let core: MeetingCore
     private let stream: RustCaptionStream
     private var livePollTask: Task<Void, Never>?
@@ -90,7 +107,8 @@ final class LiveCaptionsViewModel {
         translationLines = []
         applyTranslationSettings(translation)
         applySttModelPreference(stt)
-        await capture.startRecording()
+        guard unsavedSession == nil else { return }
+        await capture.startRecording(meetingTitle: meetingTitle)
         guard capture.isRecording else { return }
         isLiveSession = true
         sessionStartedAt = Date()
@@ -108,7 +126,12 @@ final class LiveCaptionsViewModel {
         stopLivePoll()
         ingestLiveEvents(capture.drainLiveCaptions(), intoCaptions: true)
         ingestLiveEvents(core.drainLiveTranslations(), intoCaptions: false)
+        let completed = capture.isRecording ? capture.sessionId : nil
         capture.stopRecording()
+        if let completed {
+            unsavedSession = completed
+            savePendingAgenda()
+        }
         ingestLiveEvents(capture.drainLiveCaptions(), intoCaptions: true)
         ingestLiveEvents(core.drainLiveTranslations(), intoCaptions: false)
         isLiveSession = false

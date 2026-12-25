@@ -33,6 +33,7 @@ protocol MeetingsCoreProviding: AnyObject, Sendable {
     func setApiConfig(baseUrl: String, token: String)
     func setLlmConfig(engineCode: String, modelId: String, baseUrl: String, providerId: String)
     func setPostCallRecognizer(code: String) -> String
+    func generateCloudArtifact(source: FfiFinalTranscript, kind: FfiArtifactKind, provider: String, model: String, apiKey: String) -> FfiGenerateArtifactResult
     func generateArtifact(meetingId: String, kind: FfiArtifactKind) -> FfiGenerateArtifactResult
 }
 
@@ -60,6 +61,15 @@ final class MeetingsViewModel {
         didSet {
             guard query != oldValue else { return }
             scheduleSearch()
+        }
+    }
+
+    var matchingTitles: [FfiMeetingSummary] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return [] }
+        let withSnippets = Set(searchHits.map(\.meetingId))
+        return meetings.filter {
+            !withSnippets.contains($0.id) && displayTitle(for: $0).localizedCaseInsensitiveContains(term)
         }
     }
 
@@ -205,7 +215,7 @@ final class MeetingsViewModel {
         {
             self.selectedArtifact = refreshed
         } else {
-            selectedArtifact = artifacts.first
+            selectedArtifact = artifacts.max { $0.createdAtMs < $1.createdAtMs }
         }
         errorMessage = nil
     }
@@ -251,6 +261,27 @@ final class MeetingsViewModel {
         let result = await offMainThread {
             backgroundCore.generateArtifact(meetingId: meetingId, kind: kind)
         }
+        finishGeneration(result, meetingId: meetingId)
+    }
+
+    func generateApproved(_ request: CloudRequest) async {
+        guard request.engine.isCloud, !isGeneratingArtifact else { return }
+        let backgroundCore = core
+        isGeneratingArtifact = true
+        defer { isGeneratingArtifact = false }
+        let result: FfiGenerateArtifactResult? = await offMainThread {
+            guard let key = CloudCredentials.read(request.engine) else { return nil }
+            return backgroundCore.generateCloudArtifact(source: request.source, kind: request.kind, provider: request.engine.rawValue, model: request.model, apiKey: key)
+        }
+        guard let result else {
+            errorMessage = String(localized: "API key unavailable. Save it in Settings or unlock Keychain.")
+            return
+        }
+        finishGeneration(result, meetingId: request.source.meetingId)
+    }
+
+    private func finishGeneration(_ result: FfiGenerateArtifactResult, meetingId: String) {
+        guard finalTranscript == nil || finalTranscript?.meetingId == meetingId else { return }
         guard result.error.isEmpty else {
             errorMessage = result.error
             return
@@ -299,14 +330,15 @@ final class MeetingsViewModel {
             writtenURLs.append(finalURL)
 
             let artifacts = core.listArtifacts(meetingId: meetingId)
-            if let latestBrief = artifacts
-                .filter({ $0.kind == .brief })
-                .max(by: { $0.createdAtMs < $1.createdAtMs })
-            {
+            for kind in [MarkdownExportKind.agenda, .brief] {
+                guard let latestBrief = artifacts
+                    .filter({ $0.kind == .brief && ($0.templateId == "manual.agenda") == (kind == .agenda) })
+                    .max(by: { $0.createdAtMs < $1.createdAtMs })
+                else { continue }
                 let briefName = MarkdownExport.fileName(
                     startedAtMs: startedAtMs,
                     meetingId: meetingId,
-                    kind: .brief
+                    kind: kind
                 )
                 let briefURL = try MarkdownExport.write(
                     folderURL: folderURL,

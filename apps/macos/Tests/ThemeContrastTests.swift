@@ -137,6 +137,20 @@ final class ThemeContrastTests: XCTestCase {
         assertPalette(.darkAqua)
     }
 
+    func testNavigationAndActionContrast() {
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            for (ink, background) in [
+                (Theme.selectedInk, Theme.selected),
+                (Theme.textSecondary, Theme.rowHighlight),
+                (Theme.textSecondary, Theme.footer),
+                (Theme.accent, Theme.titleBar),
+                (Theme.textOnStatus, Theme.accent),
+            ] {
+                XCTAssertGreaterThanOrEqual(ratio(ink, on: background, in: name), 4.5)
+            }
+        }
+    }
+
     func testLightPaletteMeetsContrastFloors() {
         assertPalette(.aqua)
     }

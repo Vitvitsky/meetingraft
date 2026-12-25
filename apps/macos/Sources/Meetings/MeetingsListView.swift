@@ -9,6 +9,9 @@ struct MeetingsListView: View {
     /// Нужен детали встречи для пересбора Final; список его не использует.
     let core: MeetingCore
 
+    let isRecording: Bool
+    @Binding var selectedMeeting: FfiMeetingSummary?
+    let openCaptions: () -> Void
     @State private var renaming: FfiMeetingSummary?
     @State private var renameDraft = ""
     @State private var pendingDeletion: FfiMeetingSummary?
@@ -18,32 +21,23 @@ struct MeetingsListView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                if !isSearchActive {
-                    filterBar
-                    Divider().overlay(Theme.borderSubtle)
+        Group {
+            if let meeting = selectedMeeting {
+                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                    Button("Meetings", systemImage: "chevron.left") {
+                        selectedMeeting = nil
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Theme.accent)
+                    .keyboardShortcut("[", modifiers: .command)
+                    MeetingDetailView(meeting: meeting, viewModel: viewModel, core: core)
                 }
-                if isSearchActive {
-                    searchResults
-                } else {
-                    meetingList
-                }
-            }
-            .background(Theme.surfaceRoot)
-            .navigationTitle("Meetings")
-            .searchable(
-                text: $viewModel.query,
-                placement: .toolbar,
-                prompt: Text("Search transcripts and artifacts")
-            )
-            .navigationDestination(for: FfiMeetingSummary.self) { meeting in
-                MeetingDetailView(meeting: meeting, viewModel: viewModel, core: core)
-            }
-            .onAppear {
-                viewModel.reload()
+            } else {
+                library.onAppear { viewModel.reload() }
             }
         }
+        .padding(Theme.Space.page)
+        .background(Theme.surfaceRoot)
         .sheet(item: $renaming) { meeting in
             renameSheet(meeting)
         }
@@ -71,103 +65,142 @@ struct MeetingsListView: View {
         }
     }
 
-    /// Фильтры — строка чипов над списком, а не отдельная колонка.
-    ///
-    /// ТЗ рисует Meetings как самостоятельное окно из трёх колонок, но у
-    /// нас первая колонка уже занята навигацией приложения. Ещё один
-    /// сайдбар дал бы четыре колонки и сжал бы содержимое; счёт колонок
-    /// в итоге тот же — навигация, список, деталь.
-    private var filterBar: some View {
-        HStack(spacing: Theme.Space.xs) {
-            ForEach(MeetingsFilter.allCases) { item in
-                let count = viewModel.count(for: item)
-                Button {
-                    viewModel.filter = item
-                } label: {
-                    Chip(
-                        text: count > 0 ? "\(item.title) \(count)" : item.title,
-                        isSelected: viewModel.filter == item
-                    )
+    private var library: some View {
+        VStack(spacing: Theme.Space.md) {
+            PageTitle("Meetings") {
+                Button(action: openCaptions) {
+                    if isRecording {
+                        Label("Live Captions", systemImage: "waveform")
+                    } else {
+                        Label("New meeting", systemImage: "plus")
+                    }
                 }
-                .buttonStyle(.plain)
-                .disabled(count == 0 && item != .all)
-                .opacity(count == 0 && item != .all ? 0.4 : 1)
+                .buttonStyle(.themedPrimary)
+                .keyboardShortcut("n")
             }
-            Spacer()
+            HStack {
+                SearchBox(prompt: String(localized: "Search meetings and transcripts"), query: $viewModel.query)
+                if !isSearchActive, !viewModel.meetings.isEmpty {
+                    Menu {
+                        Picker("Filter", selection: $viewModel.filter) {
+                            ForEach(MeetingsFilter.allCases) { item in
+                                let label = "\(item.title)  \(viewModel.count(for: item))"
+                                Text(label).tag(item)
+                            }
+                        }.pickerStyle(.inline)
+                    } label: {
+                        Label(viewModel.filter.title, systemImage: "line.3.horizontal.decrease.circle")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                }
+            }
+            if isSearchActive {
+                searchResults
+            } else {
+                meetingList
+            }
         }
-        .padding(.horizontal, Theme.Space.md)
-        .padding(.vertical, Theme.Space.xs)
-        .background(Theme.surface)
+        .onChange(of: isRecording) { _, recording in
+            if !recording { viewModel.reload() }
+        }
     }
 
     private var meetingList: some View {
-        List(viewModel.filteredMeetings(), id: \.id) { meeting in
-            NavigationLink(value: meeting) {
-                meetingRow(meeting)
-            }
-            .contextMenu {
-                Button("Rename") {
-                    renameDraft = viewModel.displayTitle(for: meeting)
-                    renaming = meeting
+        let meetings = viewModel.filteredMeetings()
+        return ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(meetings) { meeting in
+                    Button { selectedMeeting = meeting } label: {
+                        meetingRow(meeting)
+                    }
+                    .buttonStyle(LibraryRowStyle())
+                    .contextMenu {
+                        Button("Rename") {
+                            renameDraft = viewModel.displayTitle(for: meeting)
+                            renaming = meeting
+                        }
+                        Button("Delete", role: .destructive) {
+                            pendingDeletion = meeting
+                        }
+                    }
+                    if meeting.id != meetings.last?.id {
+                        Divider().overlay(Theme.outline)
+                    }
                 }
-                Button("Delete", role: .destructive) {
-                    pendingDeletion = meeting
-                }
             }
+            .outlinedPanel()
         }
         .overlay {
             if viewModel.meetings.isEmpty {
-                ContentUnavailableView(
-                    "No meetings yet",
-                    systemImage: "calendar",
-                    description: Text("Finished recordings show up here")
-                )
+                ContentUnavailableView("No meetings yet", systemImage: "calendar",
+                                       description: Text("Finished recordings show up here"))
+            } else if meetings.isEmpty {
+                Button("Show all meetings") { viewModel.filter = .all }
+                    .buttonStyle(.themedSecondary)
             }
         }
     }
 
     private var searchResults: some View {
-        List(viewModel.searchHits, id: \.refId) { hit in
-            if let meeting = viewModel.meetings.first(where: { $0.id == hit.meetingId }) {
-                NavigationLink(value: meeting) {
-                    searchRow(hit, meeting: meeting)
+        let matches = viewModel.matchingTitles
+        return ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(matches) { meeting in
+                    Button { selectedMeeting = meeting } label: {
+                        meetingRow(meeting)
+                    }
+                    .buttonStyle(LibraryRowStyle())
+                    Divider()
                 }
-            } else {
-                searchRow(hit, meeting: nil)
+                ForEach(viewModel.searchHits, id: \.refId) { hit in
+                    let meeting = viewModel.meetings.first { $0.id == hit.meetingId }
+                    Button { selectedMeeting = meeting } label: {
+                        searchRow(hit, meeting: meeting)
+                    }
+                    .buttonStyle(LibraryRowStyle())
+                    .disabled(meeting == nil)
+                    Divider()
+                }
             }
+            .outlinedPanel()
         }
         .overlay {
-            if viewModel.searchHits.isEmpty, !viewModel.isSearching {
+            if viewModel.isSearching, matches.isEmpty {
+                ProgressView()
+            } else if viewModel.searchHits.isEmpty, matches.isEmpty {
                 ContentUnavailableView.search(text: viewModel.query)
             }
         }
     }
 
     private func meetingRow(_ meeting: FfiMeetingSummary) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-            Text(viewModel.displayTitle(for: meeting))
-                .font(Theme.Text.bodyLarge)
-                .foregroundStyle(Theme.textPrimary)
-                .lineLimit(1)
-
-            HStack(spacing: Theme.Space.xs) {
-                Text(meetingDate(meeting.startedAtMs))
-                    .font(Theme.Text.bodySmall)
-                    .foregroundStyle(Theme.textTertiary)
-                if let duration = viewModel.duration(for: meeting) {
-                    Text(duration.formatted(.time(pattern: .hourMinute)))
-                        .font(Theme.Text.mono(size: 11))
-                        .foregroundStyle(Theme.textTertiary)
-                }
-                if meeting.hasFinal {
-                    StatusBadge(text: "Final", kind: .success)
-                }
-                if meeting.artifactCount > 0 {
-                    Chip(text: "\(meeting.artifactCount)")
+        HStack(spacing: Theme.Space.md) {
+            Image(systemName: "calendar").font(Theme.Text.title).foregroundStyle(Theme.accent)
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                Text(viewModel.displayTitle(for: meeting))
+                    .font(Theme.Text.row)
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                HStack(spacing: Theme.Space.xs) {
+                    Text(meetingDate(meeting.startedAtMs))
+                    if meeting.hasFinal {
+                        Image(systemName: "text.document").help("Final")
+                    }
+                    if meeting.artifactCount > 0 {
+                        Label(String(meeting.artifactCount), systemImage: "doc.on.doc")
+                    }
                 }
             }
+            Spacer()
+            if let duration = viewModel.duration(for: meeting) {
+                Text(duration.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2)))
+                    .fixedSize()
+            }
+            Image(systemName: "chevron.right").foregroundStyle(Theme.accent)
         }
-        .padding(.vertical, Theme.Space.xxs)
+        .font(Theme.Text.body)
+        .foregroundStyle(Theme.textSecondary)
     }
 
     private func searchRow(_ hit: FfiSearchHit, meeting: FfiMeetingSummary?) -> some View {

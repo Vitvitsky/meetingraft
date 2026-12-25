@@ -15,28 +15,33 @@ struct SettingsView: View {
     @State private var model = SettingsModel()
 
     var body: some View {
-        NavigationSplitView {
-            List(SettingsSection.allCases, selection: $selection) { section in
-                Label(section.title, systemImage: section.systemImage)
-                    .tag(section)
+        HStack(spacing: 0) {
+            VStack(spacing: Theme.Space.xxs) {
+                ForEach(SettingsSection.allCases) { section in
+                    NavigationRow(title: section.title, icon: section.systemImage, selected: selection == section) {
+                        selection = section
+                    }
+                }
+                Spacer()
             }
-            // Содержимое сайдбара уходит под заголовок окна, и кнопки
-            // закрытия оказываются вплотную к первому пункту. Отступ
-            // сверху освобождает под них полосу.
-            .safeAreaInset(edge: .top) {
-                Color.clear.frame(height: Theme.Space.lg)
-            }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 240)
-        } detail: {
+            .padding(.horizontal, Theme.Space.sm)
+            .padding(.vertical, Theme.Space.lg)
+            .frame(width: Theme.Layout.sidebar)
+            .background(Theme.surface)
+            Divider().overlay(Theme.outline)
             ScrollView {
-                content
-                    .padding(Theme.Space.lg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: Theme.Space.lg) {
+                    Text(selection.title).font(Theme.Text.page)
+                    content
+                }
+                .padding(Theme.Space.page)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(Theme.surfaceRoot)
-            .navigationTitle(selection.title)
+            .navigationTitle("Settings")
         }
-        .frame(minWidth: 720, minHeight: 520)
+        .frame(minWidth: 800, minHeight: 520)
+        .tint(Theme.accent)
         .preferredColorScheme(appearanceStore.colorScheme)
         .onAppear {
             model.load(providerStore: providerStore)
