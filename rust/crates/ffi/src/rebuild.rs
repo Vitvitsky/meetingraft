@@ -90,7 +90,7 @@ pub fn run_rebuild(params: RebuildParams, handle: &JobHandle) -> Result<(), Stri
     let glossary = GlossaryEngine::from_terms(active_terms(&terms, Some(&params.meeting_id)));
     let prompt = glossary.build_whisper_prompt(800);
 
-    let (mut transcriber, engine_note) = open_transcriber(&params, &prompt)?;
+    let (mut transcriber, mut engine_note) = open_transcriber(&params, &prompt)?;
 
     // Дорожки распознаются раздельно — только так канал сегмента известен
     // точно, без эвристики доминирования из live (ADR-009).
@@ -108,7 +108,7 @@ pub fn run_rebuild(params: RebuildParams, handle: &JobHandle) -> Result<(), Stri
     // секунду относительно другой.
     let mic_start = track_start(&store, &params.meeting_id, AudioChannel::Mic)?;
     let system_start = track_start(&store, &params.meeting_id, AudioChannel::System)?;
-    let mic_segments = shift(
+    let mut mic_segments = shift(
         transcribe_track(&mut *transcriber, &mic, handle, 0.0)?,
         mic_start,
     );
@@ -122,6 +122,31 @@ pub fn run_rebuild(params: RebuildParams, handle: &JobHandle) -> Result<(), Stri
     }
     report(handle, TRANSCRIBE_SHARE);
 
+    // Без общей шкалы времени нельзя доказать направление утечки.
+    if store
+        .channel_clock_unified(&params.meeting_id)
+        .map_err(|e| e.to_string())?
+        == Some(true)
+    {
+        let edits = store
+            .list_segment_edits(&params.meeting_id)
+            .map_err(|e| e.to_string())?;
+        let removed = postcall::remove_mic_echo(
+            &mut mic_segments,
+            &system_segments,
+            &mic,
+            &system,
+            mic_start,
+            system_start,
+            &edits,
+        );
+        if removed > 0 {
+            engine_note.push_str(&format!(" · эхо микрофона: исключено {removed}"));
+        }
+    }
+    if handle.is_cancelled() {
+        return Err("cancelled".to_string());
+    }
     let merged = merge_channels(mic_segments, system_segments);
     if merged.is_empty() {
         return Err("распознавание не дало ни одного сегмента".to_string());

@@ -5,6 +5,7 @@ pub mod cloud;
 mod corrections;
 mod dedup;
 mod diff;
+mod echo_merge;
 mod edit_service;
 mod edits;
 mod jobs;
@@ -27,6 +28,7 @@ pub use dedup::{
     word_similarity,
 };
 pub use diff::{DiffOp, DiffSpan, diff_words};
+pub use echo_merge::remove_mic_echo;
 pub use edit_service::{EditOutcome, occurrences_to_edit, plan_edit};
 pub use edits::reattach_edits;
 pub use jobs::{
