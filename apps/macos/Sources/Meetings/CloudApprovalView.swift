@@ -7,8 +7,9 @@ struct CloudApprovalView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.md) {
-            Label(request.engine.displayName + " · " + request.model, systemImage: "cloud")
+            Label(request.profileName, systemImage: "cloud")
                 .font(Theme.Text.title)
+            Text(request.engine.displayName + " · " + request.model).foregroundStyle(Theme.textSecondary)
             Text("This sends the entire latest transcript below, including speaker names, to the selected provider. Audio stays on this Mac. Charges may apply.")
                 .fixedSize(horizontal: false, vertical: true)
             ScrollView {

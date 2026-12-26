@@ -37,6 +37,7 @@ pub use jobs::{
 };
 pub use llm::{LlmClient, LlmError, NullLlmClient};
 pub use llm_http::{OllamaNativeClient, OpenAiCompatLlmClient};
+pub use local_http::validate as validate_local_model_url;
 pub use merge::{merge_channels, render_segments};
 pub use polish::{
     DEFAULT_BATCH_SIZE, PolishReport, format_batch, parse_polished, polish_prompts, polish_segments,

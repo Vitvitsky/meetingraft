@@ -4,6 +4,95 @@ import Observation
 /// Post-call STT / LLM providers до UniFFI ProviderConfig (design 2026-08-02).
 @Observable
 final class ProviderSettingsStore {
+    private(set) var profiles: [ModelProfile] = []
+    private(set) var activeID: String?
+    var polish = false
+    var canPolish: Bool { llmEngine.needsUrl }
+
+    var finalModel: WhisperModelId = .auto {
+        didSet { defaults.set(finalModel.rawValue, forKey: "speech.final") }
+    }
+
+    func chooseFinalModel(_ model: WhisperModelId) {
+        finalModel = model
+        postCallRecognizer = .whisper
+    }
+
+    func recognizer(for language: SpeechLanguage) -> PostCallRecognizer {
+        language != .ru ? .whisper : postCallRecognizer
+    }
+
+    func choose(_ engine: LlmEngine) {
+        polish = false
+        activeID = nil
+        llmEngine = engine
+        if engine == .backend {
+            llmProviderId = "default"
+            llmModelId = ""
+            applyBackendModelsCatalog(backendLlmModels)
+        }
+    }
+
+    func activate(_ profile: ModelProfile) {
+        guard profiles.contains(profile), profile.valid else { return }
+        if activeID != profile.id { polish = false }
+        activeID = profile.id
+        llmEngine = profile.engine
+        llmBaseUrl = profile.address
+        llmModelId = profile.model
+        llmProviderId = "default"
+    }
+
+    /// Новое подключение не меняет активную модель без явного выбора.
+    func save(_ value: ModelProfile, key: String) -> String? {
+        var profile = value
+        profile.name = value.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        profile.model = value.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        profile.address = value.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard profile.valid else { return String(localized: "Enter a name, model ID and a valid local URL for local services.") }
+        let current = profiles.firstIndex { $0.id == profile.id }
+        if let current, profiles[current].engine != profile.engine { return String(localized: "Unknown provider") }
+        if profile.engine.isCloud {
+            if key.isEmpty {
+                guard keys.read(profile.engine, id: profile.id) != nil else { return String(localized: "Enter the API key for this connection.") }
+            } else if !keys.save(key, for: profile.engine, id: profile.id) {
+                return String(localized: "Keychain operation failed")
+            }
+        }
+        if let current { profiles[current] = profile } else { profiles.append(profile) }
+        persist()
+        if activeID == profile.id { activate(profile) }
+        return nil
+    }
+
+    func remove(_ profile: ModelProfile) -> Bool {
+        guard profiles.contains(profile) else { return false }
+        if profile.engine.isCloud, !keys.remove(profile.engine, id: profile.id) { return false }
+        if activeID == profile.id { choose(.builtinTemplates) }
+        profiles.removeAll { $0.id == profile.id }
+        persist()
+        return true
+    }
+
+    private func persist() {
+        defaults.set(try? JSONEncoder().encode(profiles), forKey: "processing.profiles")
+    }
+
+    private func restoreProfiles() {
+        if let data = defaults.data(forKey: "processing.profiles") {
+            profiles = (try? JSONDecoder().decode([ModelProfile].self, from: data))?.filter(\.valid) ?? []
+            return
+        }
+        for engine in llmEngines where engine.needsModel {
+            guard let saved = defaults.string(forKey: "llm.model." + engine.rawValue) else { continue }
+            var item = ModelProfile(engine: engine, id: engine.rawValue)
+            item.model = saved
+            if engine.needsUrl { item.address = defaults.string(forKey: "llm.url." + engine.rawValue) ?? item.address }
+            if item.valid { profiles.append(item) }
+        }
+        persist()
+    }
+
     var postCallStt: PostCallSttEngine = .localFinal {
         didSet {
             if !postCallStt.isAvailable {
@@ -58,7 +147,7 @@ final class ProviderSettingsStore {
     /// Папка экспорта markdown (Obsidian vault / Documents); tilde раскрывается при записи.
     var exportFolderPath: String = "~/Documents/MeetingRaft"
     /// On-device Whisper ggml id; `auto` — resolve по установленным файлам (ADR-005).
-    var selectedSttModelId: WhisperModelId = .auto
+    var selectedSttModelId: WhisperModelId = .auto { didSet { defaults.set(selectedSttModelId.rawValue, forKey: "speech.live") } }
     /// Движок post-call прохода; `auto` — по языку сессии.
     ///
     /// Русский вариант доступен только со скачанной моделью, поэтому
@@ -80,13 +169,18 @@ final class ProviderSettingsStore {
     let llmEngines = LlmEngine.allCases
 
     private let defaults: UserDefaults
+    private let keys: any ProfileKeys.Type
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, keys: any ProfileKeys.Type = CloudCredentials.self) {
+        self.keys = keys
         self.defaults = defaults
+        selectedSttModelId = defaults.string(forKey: "speech.live").flatMap(WhisperModelId.init(rawValue:)) ?? .auto
+        finalModel = defaults.string(forKey: "speech.final").flatMap(WhisperModelId.init(rawValue:)) ?? .auto
         let stored = defaults.string(forKey: Keys.postCallRecognizer)
         // Неизвестное значение — это «не выбрано», а не повод упасть или
         // молча взять русский движок.
         postCallRecognizer = stored.flatMap(PostCallRecognizer.init(rawValue:)) ?? .auto
+        restoreProfiles()
     }
 
     private enum Keys {
@@ -263,7 +357,7 @@ enum PostCallRecognizer: String, CaseIterable, Identifiable, Hashable, Sendable 
     }
 }
 
-enum LlmEngine: String, CaseIterable, Identifiable, Hashable, Sendable {
+enum LlmEngine: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
     case builtinTemplates = "builtin_templates"
     case ollama
     case openaiCompat = "openai_compat"
@@ -290,17 +384,10 @@ enum LlmEngine: String, CaseIterable, Identifiable, Hashable, Sendable {
     }
 
     var preset: (model: String, url: String)? {
-        switch self {
-        case .ollama: ("gemma2", "http://127.0.0.1:11434")
-        case .lmStudio: ("local-model", "http://127.0.0.1:1234")
-        case .openaiCompat: ("local-model", "http://127.0.0.1:8000")
-        case .openAI: ("gpt-4.1-mini", "")
-        case .claude: ("claude-haiku-4-5", "")
-        case .gemini: ("gemini-helium", "")
-        case .deepSeek: ("deepseek-flash", "")
-        default: nil
-        }
+        Self.presets.first { $0.engine == rawValue }.map { ($0.model, $0.baseUrl) }
     }
+
+    private static let presets = modelPresets()
 
     var displayName: String {
         switch self {

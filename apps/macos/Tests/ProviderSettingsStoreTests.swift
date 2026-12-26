@@ -3,6 +3,53 @@ import XCTest
 
 @MainActor
 final class ProviderSettingsStoreTests: XCTestCase {
+    func testTwoLocalProfilesSurviveRestartAndStayIndependent() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ProviderSettingsStore(defaults: defaults)
+        var a = ModelProfile(engine: .ollama)
+        var b = ModelProfile(engine: .ollama)
+        a.name = "A"
+        b.name = "B"
+        b.model = "B"
+        b.address = "http://localhost:9000"
+        XCTAssertNil(store.save(a, key: ""))
+        XCTAssertNil(store.save(b, key: ""))
+        store.chooseFinalModel(.largeV3Turbo)
+        store.selectedSttModelId = .base
+        let next = ProviderSettingsStore(defaults: defaults)
+        XCTAssertEqual(next.profiles, [a, b])
+        XCTAssertEqual(next.llmEngine, .builtinTemplates)
+        XCTAssertEqual(next.selectedSttModelId, .base)
+        XCTAssertEqual(next.finalModel, .largeV3Turbo)
+        next.activate(a)
+        next.polish = true
+        next.activate(b)
+        XCTAssertFalse(next.polish)
+        XCTAssertEqual(next.llmBaseUrl, b.address)
+        XCTAssertEqual(next.llmModelId, b.model)
+        b.model = "modified"
+        XCTAssertNil(next.save(b, key: ""))
+        XCTAssertEqual(next.llmModelId, "modified")
+        XCTAssertTrue(next.remove(b))
+        XCTAssertEqual(next.llmEngine, .builtinTemplates)
+        XCTAssertEqual(ProviderSettingsStore(defaults: defaults).profiles, [a])
+    }
+
+    func testProfilesRejectRemoteAddressAndMigrateLegacyModels() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("original", forKey: "llm.model.openai")
+        let store = ProviderSettingsStore(defaults: defaults)
+        XCTAssertEqual(store.profiles.first?.id, "openai")
+        var bad = ModelProfile(engine: .lmStudio)
+        bad.address = "https://example.org"
+        XCTAssertNotNil(store.save(bad, key: ""))
+        XCTAssertEqual(store.profiles.count, 1)
+    }
+
     func testCloudPresetsAreIsolatedFromLocalPipeline() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -178,5 +225,49 @@ final class ProviderSettingsStoreTests: XCTestCase {
         XCTAssertEqual(store.llmModelId, "m1")
         XCTAssertTrue(store.backendLlmModelsMessage.contains("connection refused"))
         XCTAssertTrue(store.allowsArtifactGeneration)
+    }
+}
+
+private enum TestProfileKeys: ProfileKeys {
+    static func save(_ value: String, for engine: LlmEngine, id: String) -> Bool {
+        engine == .openAI && value == "test-key-" + id
+    }
+
+    static func remove(_ engine: LlmEngine, id: String) -> Bool {
+        engine == .openAI && id == "second"
+    }
+
+    static func read(_ engine: LlmEngine, id: String) -> String? {
+        engine == .openAI && id == "first" ? "test-key-first" : nil
+    }
+}
+
+extension ProviderSettingsStoreTests {
+    func testIndependentCloudProfilesKeepSecretsOutOfDefaults() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ProviderSettingsStore(defaults: defaults, keys: TestProfileKeys.self)
+        var a = ModelProfile(engine: .openAI, id: "first")
+        var b = ModelProfile(engine: .openAI, id: "second")
+        b.model = "second-model"
+        XCTAssertNil(store.save(a, key: "test-key-first"))
+        XCTAssertNotNil(store.save(b, key: ""))
+        XCTAssertNil(store.save(b, key: "test-key-second"))
+        a.name = "first profile"
+        XCTAssertNil(store.save(a, key: ""))
+        let data = try XCTUnwrap(defaults.data(forKey: "processing.profiles"))
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("test-key-"))
+        let next = ProviderSettingsStore(defaults: defaults, keys: TestProfileKeys.self)
+        XCTAssertEqual(next.profiles, [a, b])
+        XCTAssertNil(next.activeID)
+        next.activate(a)
+        next.activate(b)
+        XCTAssertEqual(next.activeID, b.id)
+        XCTAssertEqual(next.llmModelId, b.model)
+        XCTAssertFalse(next.remove(a))
+        XCTAssertTrue(next.remove(b))
+        XCTAssertEqual(next.profiles, [a])
+        XCTAssertEqual(next.llmEngine, .builtinTemplates)
     }
 }

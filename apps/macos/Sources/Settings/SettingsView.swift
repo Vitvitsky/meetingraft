@@ -45,6 +45,11 @@ struct SettingsView: View {
         .preferredColorScheme(appearanceStore.colorScheme)
         .onAppear {
             model.load(providerStore: providerStore)
+            model.applyLanguage(languageStore.primary)
+            model.applyPostCallModel(providerStore.finalModel)
+        }
+        .onChange(of: languageStore.primary) { _, value in model.applyLanguage(value) }
+        .onChange(of: providerStore.finalModel) { _, value in model.applyPostCallModel(value)
         }
         .onChange(of: providerStore.selectedSttModelId) { _, _ in
             model.applySttPreference(providerStore)

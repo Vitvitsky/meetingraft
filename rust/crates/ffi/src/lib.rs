@@ -25,6 +25,7 @@ use postcall::{
     occurrences_to_edit, plan_edit, promotable_term, reattach_edits, render_brief,
     render_follow_up,
 };
+mod model_catalog;
 mod rebuild;
 
 use postcall::{RebuildJobs, ThreadSpawner, diff_words, render_segments, speaker_stats};
@@ -2849,38 +2850,52 @@ impl MeetingCore {
         mic_speaker_name: String,
         system_speaker_name: String,
     ) -> String {
-        self.start_rebuild(meeting_id, mic_speaker_name, system_speaker_name)
+        self.start_rebuild(meeting_id, mic_speaker_name, system_speaker_name, None)
     }
 
     pub fn start_final_rebuild(&self, meeting_id: String) -> String {
-        self.start_rebuild(meeting_id, "You".to_string(), "Others".to_string())
+        self.start_rebuild(meeting_id, "You".to_string(), "Others".to_string(), None)
     }
 
-    fn start_rebuild(
+    /// Предпросмотр использует тот же выбор, что и пакетный проход.
+    pub fn rebuild_engine(&self, language: String, recognizer: String) -> String {
+        let Some(primary) = SpeechLanguage::from_code(&language) else {
+            return String::new();
+        };
+        let Some(preference) = PostCallRecognizer::from_code(&recognizer) else {
+            return String::new();
+        };
+        match stt::decide_batch_engine(preference, primary, self.gigaam_model_ready()) {
+            Ok(decision) => match decision.engine {
+                stt::BatchEngine::Whisper => "whisper".into(),
+                stt::BatchEngine::Gigaam => "gigaam".into(),
+            },
+            Err(_) => String::new(),
+        }
+    }
+
+    /// Язык и модель относятся только к этой задаче. Не трогаем
+    /// работающие субтитры и не наследуем язык другой встречи.
+    pub fn rebuild_transcript(
         &self,
         meeting_id: String,
-        mic_speaker_name: String,
-        system_speaker_name: String,
+        language: String,
+        model: String,
+        recognizer: String,
+        polish: bool,
     ) -> String {
-        let guard = self.inner.lock().expect("meeting core poisoned");
-        let params = rebuild::RebuildParams {
-            data_root: guard.data_root.clone(),
-            meeting_id: meeting_id.clone(),
-            policy: guard.language_policy.clone(),
-            post_call_model: guard.post_call_whisper_model.clone(),
-            recognizer: guard.post_call_recognizer,
-            llm_engine: normalize_llm_engine(&guard.llm_engine).to_owned(),
-            llm_base_url: guard.llm_base_url.clone(),
-            llm_model_id: guard.llm_model_id.clone(),
-            mic_speaker_name,
-            system_speaker_name,
+        let Some(primary) = SpeechLanguage::from_code(&language) else {
+            return String::new();
         };
-        drop(guard);
-
-        let job_id = Uuid::new_v4().to_string();
-        self.jobs.start(job_id, meeting_id, move |handle| {
-            rebuild::run_rebuild(params, handle)
-        })
+        let Some(engine) = PostCallRecognizer::from_code(&recognizer) else {
+            return String::new();
+        };
+        self.start_rebuild(
+            meeting_id,
+            "You".into(),
+            "Others".into(),
+            Some((LanguagePolicy::with_primary(primary), model, engine, polish)),
+        )
     }
 
     /// Состояние прохода; пустой `state` — задачи с таким id нет.
@@ -3437,6 +3452,48 @@ impl MeetingCore {
     }
 }
 
+impl MeetingCore {
+    fn start_rebuild(
+        &self,
+        meeting_id: String,
+        mic_speaker_name: String,
+        system_speaker_name: String,
+        options: Option<(LanguagePolicy, String, PostCallRecognizer, bool)>,
+    ) -> String {
+        let guard = self.inner.lock().expect("meeting core poisoned");
+        let (policy, post_call_model, recognizer, polish) = options.unwrap_or_else(|| {
+            (
+                guard.language_policy.clone(),
+                guard.post_call_whisper_model.clone(),
+                guard.post_call_recognizer,
+                true,
+            )
+        });
+        let params = rebuild::RebuildParams {
+            data_root: guard.data_root.clone(),
+            meeting_id: meeting_id.clone(),
+            policy,
+            post_call_model,
+            recognizer,
+            llm_engine: if polish {
+                normalize_llm_engine(&guard.llm_engine).to_owned()
+            } else {
+                "builtin_templates".into()
+            },
+            llm_base_url: guard.llm_base_url.clone(),
+            llm_model_id: guard.llm_model_id.clone(),
+            mic_speaker_name,
+            system_speaker_name,
+        };
+        drop(guard);
+
+        let job_id = Uuid::new_v4().to_string();
+        self.jobs.start(job_id, meeting_id, move |handle| {
+            rebuild::run_rebuild(params, handle)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3512,7 +3569,17 @@ mod tests {
         }
 
         let core = MeetingCore::with_data_root(root.to_string_lossy().into_owned());
-        let job_id = core.start_final_rebuild(meeting_id.clone());
+        assert!(core.set_session_language("ru".into()).is_empty());
+        assert!(core.set_post_call_recognizer("gigaam".into()).is_empty());
+        let job_id = core.rebuild_transcript(
+            meeting_id.clone(),
+            "en".into(),
+            "auto".into(),
+            "whisper".into(),
+            false,
+        );
+        assert_eq!(core.session_language(), "ru");
+        assert_eq!(core.post_call_recognizer(), "gigaam");
         assert!(!job_id.is_empty());
 
         let mut progress = core.final_rebuild_progress(job_id.clone());

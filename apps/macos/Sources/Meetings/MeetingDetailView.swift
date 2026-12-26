@@ -10,6 +10,8 @@ struct MeetingDetailView: View {
     @Environment(SessionLanguageStore.self) private var languageStore
 
     @State private var section: MeetingDetailSection = .artifacts
+    @State private var rebuildLanguage: SpeechLanguage = .ru
+    @State private var showingRebuild = false
     @State private var approval: CloudRequest?
     @State private var confirmingAudioDeletion = false
     @State private var rebuild: FinalRebuildViewModel
@@ -88,6 +90,25 @@ struct MeetingDetailView: View {
             case .artifacts:
                 artifacts
             }
+        }
+        .sheet(isPresented: $showingRebuild) {
+            VStack(alignment: .leading, spacing: Theme.Space.md) {
+                Text("Rebuild Final").font(Theme.Text.title)
+                Text("Which language was spoken?").foregroundStyle(Theme.textSecondary)
+                Picker("Language", selection: $rebuildLanguage) {
+                    ForEach(languageStore.allowed) { lang in Text(lang.displayName).tag(lang) }
+                }.labelsHidden().pickerStyle(.segmented)
+                Text(rebuild.label(language: rebuildLanguage, store: providerStore)).font(Theme.Text.bodySmall)
+                HStack {
+                    Button("Cancel") { showingRebuild = false }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button("Rebuild Final") {
+                        showingRebuild = false
+                        applyProviderConfig()
+                        rebuild.start(meetingId: meeting.id, language: rebuildLanguage, store: providerStore)
+                    }.buttonStyle(.themedPrimary).keyboardShortcut(.defaultAction)
+                }
+            }.padding(Theme.Space.page).frame(width: 420).background(Theme.surfaceRoot)
         }
         .sheet(item: $approval) { request in
             CloudApprovalView(request: request) {
@@ -353,7 +374,8 @@ struct MeetingDetailView: View {
                 Button("Cancel") { rebuild.cancel() }
             } else if attribution.audioAvailable {
                 Button("Rebuild Final", systemImage: "arrow.clockwise") {
-                    rebuild.start(meetingId: meeting.id)
+                    rebuildLanguage = languageStore.primary
+                    showingRebuild = true
                 }
                 .help("Re-transcribe the stored audio with a larger model")
             }
@@ -440,8 +462,8 @@ struct MeetingDetailView: View {
         applyProviderConfig()
         viewModel.reload(meetingId: meeting.id)
         if providerStore.llmEngine.isCloud {
-            guard let source = viewModel.finalTranscript else { return }
-            approval = CloudRequest(source: source, kind: kind, engine: providerStore.llmEngine, model: providerStore.llmModelId)
+            guard let source = viewModel.finalTranscript, let id = providerStore.activeID else { return }
+            approval = CloudRequest(profileID: id, profileName: providerStore.profiles.first { $0.id == id }?.name ?? providerStore.llmEngine.displayName, source: source, kind: kind, engine: providerStore.llmEngine, model: providerStore.llmModelId)
         } else {
             Task { await viewModel.generate(meetingId: meeting.id, kind: kind) }
         }

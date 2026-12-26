@@ -137,8 +137,14 @@ final class SettingsModel {
         refreshModelPaths()
     }
 
+    func applyLanguage(_ language: SpeechLanguage) {
+        _ = core?.setSessionLanguage(primaryCode: language.rawValue)
+        refreshPostCallEngine()
+    }
+
     func applyPostCallModel(_ modelId: WhisperModelId) {
         core?.setPostCallWhisperModel(modelId: modelId.rawValue)
+        refreshPostCallEngine()
     }
 
     /// Варианты движка post-call: русский показывается только со
@@ -289,10 +295,12 @@ final class SettingsModel {
         isRefreshingBackendModels = true
         defer { isRefreshingBackendModels = false }
         let models = await offMainThread { core.listBackendLlmModels() }
+        guard providerStore.llmEngine == .backend else { return }
         // FFI отображает синхронную ошибку в пустой список, поэтому сбой
         // от честного «моделей нет» отличаем отдельной проверкой здоровья.
         if models.isEmpty {
             let connectionError = await offMainThread { core.testApiConnection() }
+            guard providerStore.llmEngine == .backend else { return }
             if !connectionError.isEmpty {
                 providerStore.applyBackendModelsCatalog([], connectionError: connectionError)
                 return

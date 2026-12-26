@@ -1,19 +1,25 @@
 import Foundation
 import Security
 
-/// У каждого облачного сервиса свой ключ. Никогда не передаём его через
+/// У каждого облачного подключения свой ключ. Никогда не передаём его через
 /// общую конфигурацию ядра, настройки перевода или локальный HTTP.
-enum CloudCredentials {
-    private static func query(_ engine: LlmEngine) -> [String: Any] {
+protocol ProfileKeys {
+    static func save(_ value: String, for engine: LlmEngine, id: String) -> Bool
+    static func remove(_ engine: LlmEngine, id: String) -> Bool
+    static func read(_ engine: LlmEngine, id: String) -> String?
+}
+
+enum CloudCredentials: ProfileKeys {
+    private static func query(_ engine: LlmEngine, id: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "com.vitvitsky.meetingraft.artifacts",
-         kSecAttrAccount as String: engine.rawValue]
+         kSecAttrAccount as String: id == engine.rawValue ? engine.rawValue : engine.rawValue + "." + id]
     }
 
-    static func save(_ value: String, for engine: LlmEngine) -> Bool {
+    static func save(_ value: String, for engine: LlmEngine, id: String) -> Bool {
         let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard engine.isCloud, !key.isEmpty else { return false }
-        let match = query(engine)
+        let match = query(engine, id: id)
         let fields: [String: Any] = [
             kSecValueData as String: Data(key.utf8),
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
@@ -25,15 +31,15 @@ enum CloudCredentials {
         return status == errSecSuccess
     }
 
-    static func remove(_ engine: LlmEngine) -> Bool {
+    static func remove(_ engine: LlmEngine, id: String) -> Bool {
         guard engine.isCloud else { return false }
-        let status = SecItemDelete(query(engine) as CFDictionary)
+        let status = SecItemDelete(query(engine, id: id) as CFDictionary)
         return status == errSecSuccess || status == errSecItemNotFound
     }
 
-    static func read(_ engine: LlmEngine) -> String? {
+    static func read(_ engine: LlmEngine, id: String) -> String? {
         guard engine.isCloud else { return nil }
-        var match = query(engine)
+        var match = query(engine, id: id)
         match[kSecReturnData as String] = true
         var item: CFTypeRef?
         guard SecItemCopyMatching(match as CFDictionary, &item) == errSecSuccess,
@@ -44,6 +50,8 @@ enum CloudCredentials {
 
 struct CloudRequest: Identifiable {
     let id = UUID()
+    let profileID: String
+    let profileName: String
     let source: FfiFinalTranscript
     let kind: FfiArtifactKind
     let engine: LlmEngine

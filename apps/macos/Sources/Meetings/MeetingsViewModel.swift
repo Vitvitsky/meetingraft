@@ -270,7 +270,7 @@ final class MeetingsViewModel {
         isGeneratingArtifact = true
         defer { isGeneratingArtifact = false }
         let result: FfiGenerateArtifactResult? = await offMainThread {
-            guard let key = CloudCredentials.read(request.engine) else { return nil }
+            guard let key = CloudCredentials.read(request.engine, id: request.profileID) else { return nil }
             return backgroundCore.generateCloudArtifact(source: request.source, kind: request.kind, provider: request.engine.rawValue, model: request.model, apiKey: key)
         }
         guard let result else {

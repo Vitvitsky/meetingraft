@@ -6,50 +6,65 @@ struct SttSettingsSection: View {
     @Bindable var model: SettingsModel
     @Environment(ProviderSettingsStore.self) private var providerStore
 
+    @Environment(SessionLanguageStore.self) private var languageStore
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.md) {
             SettingsRow(
-                title: String(localized: "Live model"),
-                caption: String(localized: "Runs during the meeting; must keep up with speech.")
+                title: String(localized: "Session language"),
+                caption: String(localized: "Primary recognition language. Russian by default.")
             ) {
-                Picker("", selection: Bindable(providerStore).selectedSttModelId) {
-                    ForEach(providerStore.sttModelIds) { modelId in
-                        Text(modelId.displayName).tag(modelId)
+                Picker("", selection: Bindable(languageStore).primary) {
+                    ForEach(languageStore.allowed) { language in
+                        Text(language.displayName).tag(language)
                     }
                 }
                 .labelsHidden()
-                .frame(width: 200)
+                .frame(width: 160)
             }
-
-            engineStatus
-            downloadRow
 
             Divider().overlay(Theme.borderSubtle)
 
-            SettingsRow(
-                title: String(localized: "Post-call model"),
-                caption: String(localized: "Rebuild uses an installed Whisper model. No automatic download.")
-            ) {
-                Text(WhisperModelId.auto.displayName)
-                    .font(Theme.Text.body)
-                    .foregroundStyle(Theme.textSecondary)
-            }
-
-            postCallRecognizerRow
-
-            SettingsRow(
-                title: String(localized: "Post-call source"),
-                caption: String(localized: "Rebuild re-transcribes the stored audio instead of reusing live captions.")
-            ) {
-                Picker("", selection: Bindable(providerStore).postCallStt) {
-                    ForEach(providerStore.postCallEngines) { engine in
-                        Text(engine.pickerLabel).tag(engine)
+            Text("Local Whisper models").font(Theme.Text.title)
+            Text("Select a model for live captions and one for the final transcript.").foregroundStyle(Theme.textSecondary)
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 14) {
+                GridRow {
+                    Text("Model").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Captions").frame(width: 82)
+                    Text("Transcript model").frame(width: 110)
+                    Text("Storage")
+                }.font(Theme.Text.bodySmall).foregroundStyle(Theme.textSecondary)
+                ForEach(providerStore.sttModelIds) { item in
+                    Divider()
+                    GridRow {
+                        Text(item == .auto ? String(localized: "Best installed") : item.displayName)
+                        choice(item, Bindable(providerStore).selectedSttModelId).frame(width: 82)
+                        choice(item, Binding(get: { providerStore.finalModel }, set: providerStore.chooseFinalModel)).frame(width: 110)
+                        if item == .auto { Text(verbatim: "—") }
+                        else if model.isInstalled(item) {
+                            Label("Installed", systemImage: "checkmark.circle").foregroundStyle(Theme.success)
+                        } else {
+                            Button("Download") { model.download(item, providerStore: providerStore) }
+                                .disabled(model.isDownloading)
+                                .help("~\(Int(item.approximateSizeMB ?? 0)) MB")
+                        }
                     }
                 }
-                .labelsHidden()
-                .frame(width: 200)
-            }
+            }.padding(Theme.Space.md).outlinedPanel()
+            if let progress = model.downloadProgress, model.isDownloading { ProgressView(value: progress) }
+            if !model.downloadError.isEmpty { Text(model.downloadError).foregroundStyle(Theme.error) }
+            engineStatus
+            Divider()
+            postCallRecognizerRow
         }
+    }
+
+    private func choice(_ item: WhisperModelId, _ binding: Binding<WhisperModelId>) -> some View {
+        Button { binding.wrappedValue = item } label: {
+            Image(systemName: binding.wrappedValue == item ? "checkmark.circle.fill" : "circle")
+                .font(Theme.Text.headline).foregroundStyle(binding.wrappedValue == item ? Theme.accent : Theme.textTertiary)
+                .frame(maxWidth: .infinity).contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(item != .auto && !model.isInstalled(item))
+            .accessibilityLabel(item.displayName)
     }
 
     /// Выбор движка пост-обработки.
@@ -76,7 +91,7 @@ struct SttSettingsSection: View {
                 }
             }
             .labelsHidden()
-            .frame(width: 200)
+            .frame(width: 255)
         }
 
         if !model.postCallEngineNote.isEmpty {
@@ -131,45 +146,12 @@ struct SttSettingsSection: View {
     private var engineStatus: some View {
         SettingsRow(
             title: String(localized: "Engine"),
-            caption: model.isModelReady ? model.modelPath : String(localized: "Without a model the app emits placeholders instead of speech.")
+            caption: model.isModelReady ? URL(fileURLWithPath: model.modelPath).lastPathComponent : String(localized: "Without a model the app emits placeholders instead of speech.")
         ) {
             StatusBadge(
                 text: model.liveEngineLabel,
                 kind: model.isModelReady ? .success : .warning
             )
-        }
-    }
-
-    @ViewBuilder
-    private var downloadRow: some View {
-        let selected = providerStore.selectedSttModelId
-        if selected != .auto, !model.isInstalled(selected) {
-            HStack(spacing: Theme.Space.sm) {
-                Button(model.isDownloading ? String(localized: "Downloading…") : String(localized: "Download")) {
-                    model.download(selected, providerStore: providerStore)
-                }
-                .buttonStyle(.themedPrimary)
-                .disabled(model.isDownloading)
-
-                if let progress = model.downloadProgress {
-                    ProgressView(value: progress).frame(width: 140)
-                    Text("\(Int(progress * 100))%")
-                        .font(Theme.Text.mono())
-                        .foregroundStyle(Theme.textSecondary)
-                }
-                if let size = selected.approximateSizeMB {
-                    Text("~\(Int(size)) MB")
-                        .font(Theme.Text.bodySmall)
-                        .foregroundStyle(Theme.textTertiary)
-                }
-                Spacer()
-            }
-        }
-        if !model.downloadError.isEmpty {
-            Text(model.downloadError)
-                .font(Theme.Text.bodySmall)
-                .foregroundStyle(Theme.error)
-                .textSelection(.enabled)
         }
     }
 }
@@ -250,42 +232,7 @@ struct LlmSettingsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.md) {
-            SettingsRow(
-                title: String(localized: "Engine"),
-                caption: providerStore.llmEngine.isCloud ? String(localized: "Cloud summaries and emails require confirmation each time. Audio stays on this Mac.") : String(localized: "Used for briefs, follow-ups and transcript polish.")
-            ) {
-                Picker("", selection: Bindable(providerStore).llmEngine) {
-                    ForEach(providerStore.llmEngines) { engine in
-                        Text(engine.pickerLabel).tag(engine)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 220)
-            }
-
-            if providerStore.llmEngine.needsModel {
-                SettingsRow(title: String(localized: "Model")) {
-                    TextField("", text: Bindable(providerStore).llmModelId)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 240)
-                }
-            }
-
-            if providerStore.llmEngine.needsUrl {
-                SettingsRow(
-                    title: String(localized: "Service URL"),
-                    caption: String(localized: "Ollama: /api/chat · OpenAI-compatible: /v1/chat/completions")
-                ) {
-                    TextField("", text: Bindable(providerStore).llmBaseUrl)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 240)
-                }
-            }
-
-            if providerStore.llmEngine.isCloud {
-                CredentialForm(engine: providerStore.llmEngine).id(providerStore.llmEngine)
-            }
-
+            ModelLibrary()
             if providerStore.llmEngine.needsBackendModelPicker {
                 backendCatalog
             }
@@ -631,43 +578,5 @@ struct VoiceMemorySection: View {
             .help("Delete this person's voiceprint")
         }
         .padding(.vertical, Theme.Space.xxs)
-    }
-}
-
-private struct CredentialForm: View {
-    let engine: LlmEngine
-    @State private var key = ""
-    @State private var status = ""
-    @State private var deleting = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.sm) {
-            Label(engine.displayName, systemImage: "cloud")
-                .font(Theme.Text.title)
-            SecureField(String(localized: "API key"), text: $key)
-            HStack {
-                Button("Save to Keychain") {
-                    status = CloudCredentials.save(key, for: engine)
-                        ? String(localized: "Key saved on this Mac")
-                        : String(localized: "Keychain operation failed")
-                    key = ""
-                }
-                .buttonStyle(.themedPrimary)
-                .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button("Remove key", role: .destructive) { deleting = true }
-                    .confirmationDialog("Remove this API key?", isPresented: $deleting) {
-                        Button("Remove key", role: .destructive) {
-                            status = CloudCredentials.remove(engine)
-                                ? String(localized: "Key removed")
-                                : String(localized: "Keychain operation failed")
-                            key = ""
-                        }
-                    }
-            }
-            Text(status.isEmpty ? String(localized: "Leave blank to keep the saved key. The app starts in local mode.") : status)
-                .foregroundStyle(Theme.textSecondary)
-        }
-        .padding(Theme.Space.md)
-        .outlinedPanel()
     }
 }
