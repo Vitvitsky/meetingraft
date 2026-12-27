@@ -1,0 +1,176 @@
+.transcript .heading {
+  flex-wrap: nowrap;
+}
+.tr-title {
+  min-width: 0;
+  flex: 1;
+}
+.tr-title h1 {
+  font-size: 22px;
+  letter-spacing: -0.6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tr-title small,
+.tr-meta time,
+.tr-form small,
+.tr-empty p {
+  color: var(--mut);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.tr-empty {
+  max-width: 480px;
+  align-self: center;
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 32px 0;
+  overflow: auto;
+}
+.tr-empty > svg.lucide {
+  width: 44px;
+  height: 44px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--tint);
+  color: var(--ac);
+}
+.tr-empty progress {
+  accent-color: var(--ac);
+  width: 280px;
+}
+.tr-bar,
+.tr-meta,
+.tr-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tr-bar .mr-field {
+  flex: 1;
+  min-width: 140px;
+  padding-inline: 12px;
+}
+.tr-bar select {
+  max-width: 30%;
+}
+.tr-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.tr-row {
+  border-top: 1px solid var(--line);
+  padding: 16px 14px 20px;
+}
+.tr-row:hover,
+.tr-row[data-active="true"] {
+  background: var(--soft);
+  border-radius: 12px;
+}
+.tr-row p {
+  font-size: 17px;
+  line-height: 1.6;
+  margin: 4px 0 0 40px;
+  white-space: pre-wrap;
+  user-select: text;
+  cursor: text;
+}
+.tr-meta .mr-button {
+  min-width: 34px;
+  min-height: 32px;
+  padding: 6px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--mut);
+}
+.tr-meta .mr-button[data-variant="quiet"] {
+  color: var(--fg);
+  max-width: 36%;
+  text-align: left;
+  padding-left: 0;
+}
+.tr-meta .mr-button:hover {
+  color: var(--ac);
+  background: var(--tint);
+}
+.tr-notice,
+.tr-meta small {
+  color: var(--green);
+  font-size: 13px;
+}
+.tr-form {
+  margin: 14px 0 0 40px;
+}
+.tr-form fieldset,
+.tr-form label {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  font-size: 14px;
+}
+.tr-form :is(textarea, select, input:not([type="checkbox"])) {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  width: 100%;
+  min-width: 0;
+  font-size: 15px;
+}
+.tr-form label.tr-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tr-check input {
+  accent-color: var(--ac);
+  width: 16px;
+  height: 16px;
+}
+.tr-buttons {
+  justify-content: flex-end;
+}
+.tr-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-height: 650px) {
+  .hybrid .transcript > * + * {
+    margin-top: 10px;
+  }
+  .tr-title small {
+    display: none;
+  }
+  .tr-row {
+    padding: 10px;
+  }
+}
+.transcript .heading select,
+.transcript .tr-bar select {
+  width: auto;
+  flex: none;
+}
+.transcript .heading select {
+  max-width: 35%;
+}
+.transcript .tr-title h1 {
+  font-size: 22px;
+}
+.tr-row {
+  scroll-margin: 8px;
+}
+.tr-meta {
+  flex-wrap: wrap;
+}
+.tr-title small {
+  white-space: nowrap;
+}

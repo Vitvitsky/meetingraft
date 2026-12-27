@@ -15,4 +15,11 @@ for mode in missing both; do
   ffmpeg -v error -i "$work/speech.aiff" -ar 16000 -ac 1 -f f32le "$work/$mode/speech.raw"
 done
 touch "$work/missing/missing"
-MEETINGRAFT_FIXTURE="$work" cargo test --locked control_tracks -- --ignored --nocapture
+MEETINGRAFT_FIXTURE="$work" cargo test --locked control_tracks -- --ignored --nocapture 2>"$work/decoder.log" || {
+  tail -20 "$work/decoder.log" >&2
+  exit 1
+}
+if grep -Eq 'whisper_full_with_state:.*token[[:space:]]*=' "$work/decoder.log"; then
+  echo 'В диагностике обнаружен вывод токенов Whisper' >&2
+  exit 1
+fi

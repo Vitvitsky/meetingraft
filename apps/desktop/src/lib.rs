@@ -1,3 +1,4 @@
+mod editor;
 mod recording;
 pub use recording::stop_before_exit;
 mod models;
@@ -18,12 +19,14 @@ struct Meeting {
     started_at: u64,
     duration: Option<u64>,
     has_final: bool,
+    editable_version: Option<u32>,
     artifact_count: u64,
     audio_deleted: bool,
 }
 
 #[derive(Serialize)]
 struct Document {
+    version: Option<u32>,
     title: String,
     body: String,
     stale: bool,
@@ -53,16 +56,23 @@ fn library_list(
         .meetings()
         .map_err(|_| READ_ERROR)?
         .into_iter()
-        .map(|m| Meeting {
-            duration: m.duration_ms(),
-            id: m.id,
-            title: m.title,
-            started_at: m.started_at_ms,
-            has_final: m.has_final,
-            artifact_count: m.artifact_count,
-            audio_deleted: m.audio_deleted_at_ms.is_some(),
+        .map(|m| {
+            Ok(Meeting {
+                editable_version: if m.ended_at_ms.is_some() {
+                    snapshot.editable_version(&m.id).map_err(|_| READ_ERROR)?
+                } else {
+                    None
+                },
+                duration: m.duration_ms(),
+                id: m.id,
+                title: m.title,
+                started_at: m.started_at_ms,
+                has_final: m.has_final,
+                artifact_count: m.artifact_count,
+                audio_deleted: m.audio_deleted_at_ms.is_some(),
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, String>>()?;
     *library.0.lock().map_err(|_| READ_ERROR)? = Some(snapshot);
     Ok(meetings)
 }
@@ -85,6 +95,7 @@ fn read_detail(
     let mut documents: Vec<_> = finals
         .into_iter()
         .map(|t| Document {
+            version: Some(t.version),
             title: format!("Расшифровка · v{}", t.version),
             body: t.body_markdown,
             stale: false,
@@ -98,6 +109,7 @@ fn read_detail(
         let source = a.source_version.zip(a.source_fingerprint);
         let stale = source.is_some() && latest.is_some() && source != latest;
         documents.push(Document {
+            version: None,
             title: format!(
                 "{kind} · {}",
                 a.source_version
@@ -121,6 +133,7 @@ fn read_detail(
             .collect::<Vec<_>>()
             .join("\n\n");
         documents.push(Document {
+            version: None,
             title: "Живые субтитры".into(),
             body,
             stale: false,
@@ -136,9 +149,15 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
     tauri::Builder::default()
         .manage(recording::Recorder::default())
         .manage(Library::default())
+        .manage(editor::Preparation::default())
         .invoke_handler(tauri::generate_handler![
             library_list,
             library_detail,
+            editor::editor_load,
+            editor::editor_save,
+            editor::editor_audio,
+            editor::editor_prepare,
+            editor::editor_progress,
             models::model_settings_load,
             models::model_settings_save,
             models::local_models,
@@ -201,12 +220,33 @@ mod tests {
         let snapshot = LibrarySnapshot::open(std::path::Path::new(&root)).unwrap();
         let rows = snapshot.meetings().unwrap();
         let mut materials = 0;
+        let mut editable = 0;
+        let mut can_prepare = 0;
         for row in &rows {
             let Ok(detail) = read_detail(&snapshot, &row.id) else {
                 panic!("Ошибка чтения карточки")
             };
             materials += detail.documents.len();
+            if row.ended_at_ms.is_some() {
+                let mut ready = false;
+                for version in detail.documents.iter().filter_map(|d| d.version) {
+                    if !snapshot.segments(&row.id, version).unwrap().is_empty() {
+                        ready = true;
+                        break;
+                    }
+                }
+                assert_eq!(ready, snapshot.editable_version(&row.id).unwrap().is_some());
+                if ready {
+                    editable += 1
+                } else if row.has_final
+                    && row.audio_deleted_at_ms.is_none()
+                    && !detail.channels.is_empty()
+                {
+                    can_prepare += 1
+                }
+            }
         }
+        println!("С репликами: {editable}, с аудио для подготовки: {can_prepare}");
         println!(
             "Прочитано встреч: {}, материалов вместе с субтитрами: {materials}",
             rows.len()

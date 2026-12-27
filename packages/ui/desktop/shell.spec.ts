@@ -350,3 +350,192 @@ test("Ошибка системного канала не показывает �
   await page.getByText("К библиотеке").click();
   await expect(page.getByText("Новая запись")).toBeEnabled();
 });
+
+test("Редактор · версия, фрагмент, текст, спикер и глоссарий", async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    let ready = false;
+    let running = false;
+    let speaker = "Система";
+    let text = "Обсудим релиз эл эл эм и сроки запуска.";
+    const original = text;
+    const data = () => ({
+      version: ready ? 2 : 1,
+      versions: ready ? [2, 1] : [1],
+      revision: "v",
+      prepare: !ready,
+      speakers: [
+        { id: "a", name: "Вы" },
+        { id: "b", name: speaker },
+      ],
+      rows: ready
+        ? [
+            {
+              index: 4,
+              start: 1000,
+              end: 4500,
+              channel: "system",
+              text,
+              original: text === original ? null : original,
+              audio: true,
+              speaker: "b",
+            },
+            {
+              index: 5,
+              start: 5600,
+              end: 10400,
+              channel: "mic",
+              text: "Сначала сверим результаты тестирования.",
+              original: null,
+              audio: false,
+              speaker: "a",
+            },
+            {
+              index: 6,
+              start: 11800,
+              end: 16000,
+              channel: "system",
+              text: "Договорились. Подготовлю отчёт к четвергу.",
+              original: null,
+              audio: true,
+              speaker: "b",
+            },
+          ]
+        : [],
+    });
+    Object.defineProperty(window, "__TAURI__", {
+      value: {
+        window: { getCurrentWindow: () => ({ setTheme: async () => {} }) },
+        core: {
+          invoke: async (
+            command: string,
+            args: {
+              version: number;
+              index: number;
+              change: { kind: string; text: string; name: string };
+            },
+          ) => {
+            switch (command) {
+              case "library_list":
+                return [
+                  {
+                    id: "test",
+                    title: "Планирование релиза",
+                    duration: 60000,
+                    startedAt: 1700000000000,
+                    hasFinal: true,
+                    artifactCount: 0,
+                    audioDeleted: false,
+                  },
+                ];
+              case "library_detail":
+                return {
+                  channels: ["mic", "system"],
+                  documents: [
+                    {
+                      title: "Расшифровка",
+                      body: text,
+                      version: ready ? 2 : 1,
+                    },
+                  ],
+                };
+              case "recording_status":
+                return null;
+              case "editor_load":
+                return data();
+              case "editor_prepare":
+                running = true;
+                break;
+              case "editor_progress":
+                if (!running) return null;
+                running = false;
+                ready = true;
+                return { state: "succeeded" };
+              case "editor_audio": {
+                if (args.version !== 2 || args.index !== 4)
+                  throw "Неверная реплика";
+                const buf = new ArrayBuffer(32004);
+                new DataView(buf).setUint32(0, 16000, true);
+                return buf;
+              }
+              case "editor_save":
+                if (args.version !== 2 || args.index !== 4)
+                  throw "Неверная версия";
+                if (args.change.kind === "text") text = args.change.text;
+                if (args.change.kind === "rename") speaker = args.change.name;
+                if (args.change.kind === "term")
+                  sessionStorage.setItem("term", JSON.stringify(args.change));
+                return data();
+            }
+          },
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByText("Редактор расшифровки").click();
+  await page.getByText("Подготовить редактор").click();
+  await expect(page.getByLabel("Версия расшифровки")).toHaveValue("2");
+  await expect(page.getByLabel("Прослушать реплику")).toHaveCount(2);
+  await page.getByLabel("Повторять реплику").click();
+  await page.getByLabel("Прослушать реплику").first().click();
+  await expect(page.getByLabel("Остановить звук")).toBeVisible();
+  await page.getByLabel("Скорость воспроизведения").selectOption("1.5");
+  await page.getByLabel("Остановить звук").click();
+  await page.getByLabel("Изменить спикера · Система").first().click();
+  await page.getByLabel("Кто говорил").selectOption(":rename");
+  await page.getByLabel("Имя спикера").fill("Дизайнер");
+  await page.getByText("Сохранить", { exact: true }).click();
+  await expect(page.getByLabel("Изменить спикера · Дизайнер")).toHaveCount(2);
+  await page.getByLabel("Исправить текст").first().click();
+  await page
+    .getByLabel("Текст реплики")
+    .fill("Обсудим релиз LLM и сроки запуска.");
+  await page.getByText("Сохранить", { exact: true }).click();
+  await expect(page.getByText("Исправлено")).toBeVisible();
+  await page
+    .locator(".tr-row p")
+    .first()
+    .evaluate((el) => {
+      const sel = window.getSelection()!;
+      const pos = el.textContent!.indexOf("LLM");
+      sel.setBaseAndExtent(el.firstChild!, pos, el.firstChild!, pos + 3);
+    });
+  await page.getByLabel("В глоссарий").first().click();
+  await expect(page.getByLabel("Как писать")).toHaveValue("LLM");
+  await page.getByLabel("Как распознано").fill("эл эл эм");
+  await page.getByText("Добавить термин").click();
+  await expect(page.getByText("Термин добавлен в глоссарий")).toBeVisible();
+  expect(
+    await page.evaluate(() => JSON.parse(sessionStorage.getItem("term")!)),
+  ).toMatchObject({
+    global: false,
+    replacement: false,
+    surface: "эл эл эм",
+    canonical: "LLM",
+  });
+  await expect(
+    page.getByRole("heading", { name: "Планирование релиза" }),
+  ).toBeInViewport();
+  await expect(page.locator(".tr-title small")).toHaveCSS(
+    "white-space",
+    "nowrap",
+  );
+  await page.screenshot({ path: info.outputPath("editor.png") });
+  await page.setViewportSize({ width: 740, height: 540 });
+  await page.getByRole("button", { name: "Тёмная" }).click();
+  await page.getByLabel("Исправить текст").first().click();
+  await page.getByText("Вернуть исходный текст").click();
+  await page.getByText("Сохранить", { exact: true }).click();
+  await expect(page.getByText("Исправлено")).toHaveCount(0);
+  await page.getByLabel("Поиск по репликам").fill("тестирования");
+  await expect(page.locator(".tr-row")).toHaveCount(1);
+  expect(
+    await page
+      .locator("main")
+      .evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBe(0);
+  await page.getByLabel("К встрече").click();
+  await expect(page.locator("article")).toContainText("эл эл эм");
+});

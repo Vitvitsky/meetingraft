@@ -46,6 +46,7 @@ impl WhisperBatchTranscriber {
                 model_id: model_id.to_owned(),
             }
         })?;
+        crate::whisper::silence_logs();
         let ctx = WhisperContext::new_with_params(
             path.to_string_lossy().as_ref(),
             WhisperContextParameters::default(),

@@ -159,6 +159,9 @@ pub(crate) fn recording_start(
     app: tauri::AppHandle,
     recorder: tauri::State<'_, Recorder>,
 ) -> Result<(), String> {
+    if super::editor::preparing(&app) {
+        return Err("Дождитесь подготовки расшифровки или отмените её в редакторе.".into());
+    }
     if !available() {
         return Err("Компонент записи недоступен".into());
     }
@@ -192,7 +195,7 @@ pub(crate) fn recording_dismiss(recorder: tauri::State<'_, Recorder>) {
 }
 
 pub fn stop_before_exit(app: &tauri::AppHandle) -> bool {
-    app.state::<Recorder>().stop()
+    app.state::<Recorder>().stop() || super::editor::preparing(app)
 }
 
 #[cfg(test)]
@@ -308,6 +311,7 @@ mod tests {
                         .any(|l| !l.partial && l.text == saved.last().unwrap().text));
                     assert!(r.lines.iter().any(|l| l.channel == "mic"));
                     assert!(r.lines.iter().any(|l| l.channel == "system"));
+                    crate::editor::check_preparation(&dir, &r.id);
                 }
                 break;
             }

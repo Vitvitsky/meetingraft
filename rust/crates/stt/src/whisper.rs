@@ -36,7 +36,10 @@ const MAX_PENDING_DIAGNOSTICS: usize = 256;
 /// Без хуков whisper.cpp пишет в stderr потокенный дамп декодера, и на
 /// каждой итерации LocalAgreement это сотни строк. `log_backend` не
 /// подключён, поэтому логи никуда не идут.
-static SILENCE_LOGS: std::sync::Once = std::sync::Once::new();
+pub(crate) fn silence_logs() {
+    static SILENCE_LOGS: std::sync::Once = std::sync::Once::new();
+    SILENCE_LOGS.call_once(install_logging_hooks);
+}
 
 /// Whisper STT с energy-VAD сегментацией.
 pub struct WhisperSttEngine {
@@ -68,13 +71,13 @@ pub struct WhisperSttEngine {
 
 impl WhisperSttEngine {
     pub fn open(model_path: impl AsRef<std::path::Path>) -> Result<Self, String> {
+        silence_logs();
         let path = model_path.as_ref();
         let ctx = WhisperContext::new_with_params(
             path.to_string_lossy().as_ref(),
             WhisperContextParameters::default(),
         )
         .map_err(|e| format!("whisper load: {e}"))?;
-        SILENCE_LOGS.call_once(install_logging_hooks);
         Ok(Self {
             ctx,
             state: None,
