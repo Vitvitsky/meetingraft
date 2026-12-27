@@ -27,7 +27,7 @@ export function useSegmentPlayer(id: string) {
     },
     [],
   );
-  async function play(version: number, index: number) {
+  async function play(version: number | string, index: number) {
     stop();
     if (playing === index) return;
     const token = serial.current;
@@ -35,11 +35,10 @@ export function useSegmentPlayer(id: string) {
     try {
       const ctx = (context.current ??= new AudioContext());
       await ctx.resume();
-      const bytes = await invoke<ArrayBuffer>("editor_audio", {
-        id,
-        version,
-        index,
-      });
+      const bytes =
+        typeof version === "string"
+          ? await invoke<ArrayBuffer>("lab_audio", { id, run: version, index })
+          : await invoke<ArrayBuffer>("editor_audio", { id, version, index });
       if (token !== serial.current) return;
       const view = new DataView(bytes);
       const buffer = ctx.createBuffer(

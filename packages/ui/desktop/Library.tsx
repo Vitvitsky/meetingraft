@@ -1,3 +1,4 @@
+import { Lab } from "./Lab";
 import { Transcript } from "./Transcript";
 import { Recording, RecordButton, useRecording } from "./Recording";
 import { invoke } from "./bridge";
@@ -10,6 +11,7 @@ import {
   RefreshCw,
   FileText,
   FilePenLine,
+  FlaskConical,
   NotebookPen,
   PanelsTopLeft,
 } from "lucide-react";
@@ -23,6 +25,7 @@ interface Meeting {
   startedAt: number;
   duration: number | null;
   hasFinal: boolean;
+  hasAudio?: boolean;
   editableVersion?: number | null;
   artifactCount: number;
   audioDeleted: boolean;
@@ -186,13 +189,15 @@ export function Library({
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [selected, select] = useState("");
   const [query, search] = useState("");
+  const [lab, showLab] = useState(false);
+  const [labBusy, setLabBusy] = useState(false);
   const [models, setModels] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [editor, openEditor] = useState<{
     meeting: Meeting;
     version: number;
   }>();
-  const locked = !!editor || dirty || recording || recorder.busy;
+  const locked = labBusy || !!editor || dirty || recording || recorder.busy;
   const [filter, setFilter] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -265,7 +270,7 @@ export function Library({
         <span className="grow" />
         <LockKeyhole />
         <small>
-          {models || recording || editor ? "Локально" : "Только чтение"}
+          {lab || models || recording || editor ? "Локально" : "Только чтение"}
         </small>
         {tools}
       </header>
@@ -275,8 +280,9 @@ export function Library({
             <button
               key={i}
               disabled={locked}
-              aria-pressed={!recording && !models && i === filter}
+              aria-pressed={!lab && !recording && !models && i === filter}
               onClick={() => {
+                showLab(false);
                 setModels(false);
                 setFilter(i);
               }}
@@ -288,9 +294,23 @@ export function Library({
           ))}
           <span className="grow" />
           <button
-            disabled={!!editor || recording || recorder.busy}
+            aria-pressed={lab}
+            disabled={locked || loading}
+            onClick={() => {
+              setModels(false);
+              showLab(true);
+            }}
+          >
+            <FlaskConical />
+            Лаборатория
+          </button>
+          <button
+            disabled={labBusy || !!editor || recording || recorder.busy}
             aria-pressed={models}
-            onClick={() => setModels(true)}
+            onClick={() => {
+              showLab(false);
+              setModels(true);
+            }}
           >
             <Boxes />
             Модели
@@ -319,6 +339,22 @@ export function Library({
               openEditor(undefined);
               reload((v) => v + 1);
             }}
+          />
+        ) : lab ? (
+          <Lab
+            recordings={meetings
+              .filter((m) => m.hasAudio)
+              .map((m) => ({
+                id: m.id,
+                label:
+                  day.format(m.startedAt) +
+                  " · " +
+                  time.format(m.startedAt) +
+                  " · " +
+                  title(m),
+              }))}
+            selected={chosen?.id}
+            onBusy={setLabBusy}
           />
         ) : models ? (
           <Models onDirty={setDirty} />

@@ -150,6 +150,41 @@ impl LibrarySnapshot {
             .map(Some)
     }
 
+    /// Непрерывные участки на часах встречи. Пропуски между чанками не
+    /// сжимаем, иначе при прослушивании сместится начало следующей фразы.
+    pub fn track_ranges(
+        &self,
+        id: &str,
+    ) -> Result<Vec<(domain::AudioChannel, u64, u64)>, AudioManifestError> {
+        let mut ranges: Vec<(domain::AudioChannel, u64, u64)> = Vec::new();
+        for chunk in self.0.list_chunks(id)? {
+            if chunk.sample_rate == 0 {
+                return Err(AudioManifestError::InvalidSampleRate);
+            }
+            let start = chunk.timestamp_ms;
+            let end = start.saturating_add(
+                (u64::from(chunk.frame_count) * 1000).div_ceil(u64::from(chunk.sample_rate)),
+            );
+            match ranges.last_mut() {
+                Some((channel, _, last)) if *channel == chunk.channel && start <= *last => {
+                    *last = (*last).max(end)
+                }
+                _ => ranges.push((chunk.channel, start, end)),
+            }
+        }
+        Ok(ranges)
+    }
+
+    pub fn audio_range(
+        &self,
+        id: &str,
+        channel: domain::AudioChannel,
+        start: u64,
+        end: u64,
+    ) -> Result<super::PcmFragment, AudioManifestError> {
+        self.0.read_pcm_range(id, channel, start, end)
+    }
+
     pub fn audio_channels(&self, id: &str) -> Result<Vec<String>, AudioManifestError> {
         let mut stmt = self.0.conn.prepare(
             "SELECT DISTINCT channel FROM audio_manifest WHERE session_id = ?1 ORDER BY channel",

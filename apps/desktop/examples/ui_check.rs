@@ -21,7 +21,7 @@ fn check(window: &WebviewWindow) -> Result<(), String> {
             "document.querySelectorAll('.library nav button').length",
         )
         .as_deref()
-            == Ok("6")
+            == Ok("7")
         {
             break;
         }
@@ -77,6 +77,23 @@ fn check(window: &WebviewWindow) -> Result<(), String> {
                 thread::sleep(Duration::from_millis(250));
             }
             println!("Редактор открыл версию с репликами");
+        }
+        if std::env::var_os("MEETINGRAFT_CHECK_LAB").is_some() {
+            evaluate(
+                window,
+                "document.querySelector('.library nav button:nth-last-child(3)').click();true",
+            )?;
+            let script = "document.querySelectorAll('.lab .lab-choices button').length >= 2";
+            for _ in 0..50 {
+                if evaluate(window, script)? == "true" {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+            if evaluate(window, script)? != "true" {
+                return Err("Не удалось открыть список моделей Лаборатории".into());
+            }
+            println!("Лаборатория открыта, модели доступны");
         }
         evaluate(
             window,
