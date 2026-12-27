@@ -8,6 +8,8 @@ publish = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+meetingraft-ffi = { path = "../../rust/crates/ffi", features = ["whisper"] }
+uuid = { version = "1", features = ["v4"] }
 meetingraft-model-settings = { path = "../../rust/crates/model-settings" }
 meetingraft-local-http = { path = "../../rust/crates/local-http" }
 serde_json = "1"

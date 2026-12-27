@@ -21,7 +21,7 @@ fn check(window: &WebviewWindow) -> Result<(), String> {
             "document.querySelectorAll('.library nav button').length",
         )
         .as_deref()
-            == Ok("5")
+            == Ok("6")
         {
             break;
         }
@@ -47,6 +47,36 @@ fn check(window: &WebviewWindow) -> Result<(), String> {
         println!("Встреч в окне: {count}");
         if !ready || count == "0" {
             return Err("Не удалось открыть библиотеку".into());
+        }
+        if std::env::var_os("MEETINGRAFT_CHECK_EDITOR").is_some() {
+            evaluate(
+                window,
+                "document.querySelector('.library nav button:nth-child(4)').click();true",
+            )?;
+            for selector in [
+                ".open-editor",
+                ".tr-row",
+                ".transcript button[aria-label='К встрече']",
+            ] {
+                let script = format!(r#"!!document.querySelector("{selector}")"#);
+                for _ in 0..50 {
+                    if evaluate(window, &script)? == "true" {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+                if evaluate(window, &script)? != "true" {
+                    return Err("Редактор не открыл реплики".into());
+                }
+                if selector != ".tr-row" {
+                    evaluate(
+                        window,
+                        &format!(r#"document.querySelector("{selector}").click();true"#),
+                    )?;
+                }
+                thread::sleep(Duration::from_millis(250));
+            }
+            println!("Редактор открыл версию с репликами");
         }
         evaluate(
             window,

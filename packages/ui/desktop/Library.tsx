@@ -1,3 +1,4 @@
+import { Transcript } from "./Transcript";
 import { Recording, RecordButton, useRecording } from "./Recording";
 import { invoke } from "./bridge";
 import { Models } from "./Models";
@@ -8,6 +9,7 @@ import {
   LockKeyhole,
   RefreshCw,
   FileText,
+  FilePenLine,
   NotebookPen,
   PanelsTopLeft,
 } from "lucide-react";
@@ -21,12 +23,18 @@ interface Meeting {
   startedAt: number;
   duration: number | null;
   hasFinal: boolean;
+  editableVersion?: number | null;
   artifactCount: number;
   audioDeleted: boolean;
 }
 interface Detail {
   channels: string[];
-  documents: { title: string; body: string; stale: boolean }[];
+  documents: {
+    version?: number | null;
+    title: string;
+    body: string;
+    stale: boolean;
+  }[];
 }
 
 const day = new Intl.DateTimeFormat("ru-RU", {
@@ -52,7 +60,15 @@ function duration(ms: number | null) {
     .map((n) => String(n).padStart(2, "0"))
     .join(":");
 }
-function Details({ meeting: m }: { meeting: Meeting }) {
+function Details({
+  meeting: m,
+  preferred,
+  edit,
+}: {
+  meeting: Meeting;
+  preferred?: number | null;
+  edit: (version: number) => void;
+}) {
   const [detail, setDetail] = useState<Detail>();
   const [error, setError] = useState(false);
   const [index, select] = useState(0);
@@ -62,7 +78,9 @@ function Details({ meeting: m }: { meeting: Meeting }) {
       .then((result) => {
         if (!current) return;
         setDetail(result);
-        const first = result.documents.findIndex((d) => d.body.trim());
+        const first = result.documents.findIndex((d) =>
+          preferred != null ? d.version === preferred : d.body.trim(),
+        );
         select(Math.max(0, first));
       })
       .catch(() => {
@@ -71,7 +89,7 @@ function Details({ meeting: m }: { meeting: Meeting }) {
     return () => {
       current = false;
     };
-  }, [m.id]);
+  }, [m.id, preferred]);
   const doc = detail?.documents[index];
   return (
     <section
@@ -130,6 +148,16 @@ function Details({ meeting: m }: { meeting: Meeting }) {
               </option>
             ))}
           </select>
+          {doc.version != null && m.duration !== null && (
+            <Button
+              className="open-editor"
+              variant="primary"
+              onClick={() => edit(doc.version!)}
+            >
+              <FilePenLine />
+              Редактор расшифровки
+            </Button>
+          )}
           {doc.stale && (
             <Feedback message="Материал создан по предыдущему тексту расшифровки." />
           )}
@@ -160,7 +188,11 @@ export function Library({
   const [query, search] = useState("");
   const [models, setModels] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const locked = dirty || recording || recorder.busy;
+  const [editor, openEditor] = useState<{
+    meeting: Meeting;
+    version: number;
+  }>();
+  const locked = !!editor || dirty || recording || recorder.busy;
   const [filter, setFilter] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -188,7 +220,12 @@ export function Library({
   const match = query.toLocaleLowerCase().trim();
   const visible = meetings.filter(
     (m) =>
-      (filter === 0 || (filter === 1 ? m.hasFinal : m.artifactCount > 0)) &&
+      (filter === 0 ||
+        (filter === 1
+          ? m.hasFinal
+          : filter === 2
+            ? m.artifactCount > 0
+            : m.editableVersion != null)) &&
       (
         title(m) +
         " " +
@@ -214,6 +251,11 @@ export function Library({
       NotebookPen,
       meetings.filter((m) => m.artifactCount > 0).length,
     ],
+    [
+      "С репликами",
+      FilePenLine,
+      meetings.filter((m) => m.editableVersion != null).length,
+    ],
   ] as const;
   return (
     <div className="hybrid library" lang="ru">
@@ -222,7 +264,9 @@ export function Library({
         <strong>MeetingRaft</strong>
         <span className="grow" />
         <LockKeyhole />
-        <small>{models || recording ? "Локально" : "Только чтение"}</small>
+        <small>
+          {models || recording || editor ? "Локально" : "Только чтение"}
+        </small>
         {tools}
       </header>
       <div className="layout">
@@ -244,7 +288,7 @@ export function Library({
           ))}
           <span className="grow" />
           <button
-            disabled={recording || recorder.busy}
+            disabled={!!editor || recording || recorder.busy}
             aria-pressed={models}
             onClick={() => setModels(true)}
           >
@@ -263,6 +307,16 @@ export function Library({
               setFilter(0);
               search("");
               select(id);
+              reload((v) => v + 1);
+            }}
+          />
+        ) : editor ? (
+          <Transcript
+            id={editor.meeting.id}
+            title={title(editor.meeting)}
+            initial={editor.version}
+            back={() => {
+              openEditor(undefined);
               reload((v) => v + 1);
             }}
           />
@@ -336,7 +390,15 @@ export function Library({
                   </div>
                 </section>
                 {chosen ? (
-                  <Details key={chosen.id} meeting={chosen} />
+                  <Details
+                    key={chosen.id}
+                    meeting={chosen}
+                    preferred={filter === 3 ? chosen.editableVersion : null}
+                    edit={(version) => {
+                      select(chosen.id);
+                      openEditor({ meeting: chosen, version });
+                    }}
+                  />
                 ) : (
                   <Feedback message="Нет совпадений" />
                 )}

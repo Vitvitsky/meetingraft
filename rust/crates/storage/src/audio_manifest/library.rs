@@ -100,6 +100,56 @@ impl LibrarySnapshot {
         self.0.list_artifacts(id)
     }
 
+    pub fn editable_version(&self, id: &str) -> Result<Option<u32>, AudioManifestError> {
+        Ok(self.0.conn.query_row(
+            "SELECT MAX(t.version) FROM final_transcripts t
+             WHERE t.meeting_id = ?1 AND EXISTS (
+                 SELECT 1 FROM final_segments s
+                 WHERE s.meeting_id = t.meeting_id AND s.version = t.version
+             )",
+            [id],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn segments(
+        &self,
+        id: &str,
+        version: u32,
+    ) -> Result<Vec<domain::FinalSegment>, AudioManifestError> {
+        self.0.list_final_segments(id, version)
+    }
+
+    pub fn speakers(&self, id: &str) -> Result<Vec<domain::Speaker>, AudioManifestError> {
+        self.0.list_speakers(id)
+    }
+
+    pub fn terms(&self) -> Result<Vec<domain::GlossaryTerm>, AudioManifestError> {
+        self.0.list_glossary_terms()
+    }
+
+    /// Канал и диапазон выбираются по сохранённой реплике, а не по полям из WebView.
+    pub fn segment_audio(
+        &self,
+        id: &str,
+        version: u32,
+        index: u32,
+    ) -> Result<Option<super::PcmFragment>, AudioManifestError> {
+        let Some(segment) = self
+            .segments(id, version)?
+            .into_iter()
+            .find(|s| s.index == index)
+        else {
+            return Ok(None);
+        };
+        if !(1..=300_000).contains(&segment.end_ms.saturating_sub(segment.start_ms)) {
+            return Ok(None);
+        }
+        self.0
+            .read_pcm_range(id, segment.channel, segment.start_ms, segment.end_ms)
+            .map(Some)
+    }
+
     pub fn audio_channels(&self, id: &str) -> Result<Vec<String>, AudioManifestError> {
         let mut stmt = self.0.conn.prepare(
             "SELECT DISTINCT channel FROM audio_manifest WHERE session_id = ?1 ORDER BY channel",
