@@ -398,6 +398,18 @@ pub struct FfiBackendArtifact {
     pub error: String,
 }
 
+/// Только активные назначения. Список профилей остаётся в Desktop.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiDesktopModels {
+    pub live_model: String,
+    pub batch_model: String,
+    pub recognizer: String,
+    pub engine: String,
+    pub model_id: String,
+    pub base_url: String,
+    pub error: String,
+}
+
 /// Ссылка на LLM-модель из backend-каталога.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FfiLlmModelRef {
@@ -2846,6 +2858,35 @@ impl MeetingCore {
                 text: span.text,
             })
             .collect()
+    }
+
+    /// До первого сохранения в Desktop действуют настройки нативного клиента.
+    pub fn desktop_models(&self) -> Option<FfiDesktopModels> {
+        let config = match model_settings::Settings::load(&data_root(self)) {
+            Ok(settings) => settings?,
+            Err(message) => {
+                return Some(FfiDesktopModels {
+                    error: message.into(),
+                    live_model: String::new(),
+                    batch_model: String::new(),
+                    recognizer: String::new(),
+                    engine: String::new(),
+                    model_id: String::new(),
+                    base_url: String::new(),
+                });
+            }
+        };
+        let (recognizer, batch_model) = config.batch_selection();
+        let profile = config.active();
+        Some(FfiDesktopModels {
+            live_model: config.live.clone(),
+            batch_model: batch_model.into(),
+            recognizer: recognizer.into(),
+            engine: profile.map_or("builtin_templates", |p| p.engine()).into(),
+            model_id: profile.map(|p| p.model.clone()).unwrap_or_default(),
+            base_url: profile.map(|p| p.url.clone()).unwrap_or_default(),
+            error: String::new(),
+        })
     }
 
     /// Модель post-call прохода (по умолчанию выбирается из установленных).

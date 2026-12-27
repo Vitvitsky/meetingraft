@@ -21,7 +21,7 @@ fn check(window: &WebviewWindow) -> Result<(), String> {
             "document.querySelectorAll('.library nav button').length",
         )
         .as_deref()
-            == Ok("4")
+            == Ok("5")
         {
             break;
         }
@@ -48,6 +48,26 @@ fn check(window: &WebviewWindow) -> Result<(), String> {
         if !ready || count == "0" {
             return Err("Не удалось открыть библиотеку".into());
         }
+        evaluate(
+            window,
+            "document.querySelector('.library nav button:nth-last-child(2)').click();true",
+        )?;
+        let mut loaded = false;
+        for _ in 0..50 {
+            if evaluate(
+                window,
+                "document.querySelectorAll('.models .model-box select').length",
+            )? == "3"
+            {
+                loaded = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        if !loaded {
+            return Err("Не удалось загрузить назначения моделей".into());
+        }
+        println!("Назначения загружены. Доступно вариантов Whisper: {}", evaluate(window, "document.querySelectorAll('.models select[aria-label=\"Живые субтитры\"] option:enabled').length-1")?);
     }
     evaluate(
         window,

@@ -1,3 +1,4 @@
+mod models;
 use domain::{body_fingerprint, ArtifactKind};
 use serde::Serialize;
 use std::sync::Mutex;
@@ -132,7 +133,13 @@ fn read_detail(
 pub fn builder() -> tauri::Builder<tauri::Wry> {
     tauri::Builder::default()
         .manage(Library::default())
-        .invoke_handler(tauri::generate_handler![library_list, library_detail])
+        .invoke_handler(tauri::generate_handler![
+            library_list,
+            library_detail,
+            models::model_settings_load,
+            models::model_settings_save,
+            models::local_models
+        ])
 }
 
 #[cfg(test)]

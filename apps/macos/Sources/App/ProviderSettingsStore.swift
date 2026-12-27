@@ -39,18 +39,46 @@ final class ProviderSettingsStore {
     var exportFolderPath: String = "~/Documents/MeetingRaft"
     /// On-device Whisper ggml id; `auto` — resolve по установленным файлам (ADR-005).
     var selectedSttModelId: WhisperModelId = .auto
-    /// Движок post-call прохода; `auto` — по языку сессии.
-    ///
-    /// Русский вариант доступен только со скачанной моделью, поэтому
-    /// список вариантов спрашивается у ядра, а не берётся из `allCases`.
-    ///
-    /// **Переживает перезапуск**, в отличие от соседей по этому стору.
-    /// Разница не в аккуратности: остальные поля здесь — адреса и токены,
-    /// которые видно в том же окне, а этот выбор виден только по тому,
-    /// чем распозналась встреча. Сброс на «авто» никак себя не проявил бы
-    /// — человек узнал бы о нём по расшифровке, сделанной другим движком.
+    var batchWhisperModel: WhisperModelId = .auto
+    var desktopModelError = ""
+    private var syncingDesktop = false
+    private var appliedDesktopModels: FfiDesktopModels?
+
+    /// Одно и то же назначение не перетирает ручные изменения текущей сессии.
+    func syncDesktopModels(core: MeetingCore) {
+        guard let models = core.desktopModels(), models != appliedDesktopModels else { return }
+        guard models.error.isEmpty,
+              let live = WhisperModelId(rawValue: models.liveModel),
+              let batch = WhisperModelId(rawValue: models.batchModel),
+              let recognizer = PostCallRecognizer(rawValue: models.recognizer),
+              let engine = LlmEngine(rawValue: models.engine)
+        else {
+            desktopModelError = models.error.isEmpty ? String(localized: "Whisper unavailable. Check the model in Settings.") : models.error
+            return
+        }
+        syncingDesktop = true
+        defer { syncingDesktop = false }
+        selectedSttModelId = live
+        batchWhisperModel = batch
+        postCallRecognizer = recognizer
+        llmEngine = engine
+        llmProviderId = "default"
+        if engine != .builtinTemplates {
+            llmBaseUrl = models.baseUrl
+            llmModelId = models.modelId
+        }
+        core.setPreferredWhisperModel(modelId: live.rawValue)
+        core.setPostCallWhisperModel(modelId: batch.rawValue)
+        desktopModelError = core.setPostCallRecognizer(code: recognizer.rawValue)
+        core.setLlmConfig(engineCode: engine.rawValue, modelId: llmModelId, baseUrl: llmBaseUrl, providerId: llmProviderId)
+        if desktopModelError.isEmpty {
+            appliedDesktopModels = models
+        }
+    }
+
     var postCallRecognizer: PostCallRecognizer {
         didSet {
+            guard !syncingDesktop else { return }
             defaults.set(postCallRecognizer.rawValue, forKey: Keys.postCallRecognizer)
         }
     }

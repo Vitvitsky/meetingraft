@@ -93,6 +93,7 @@ final class SettingsModel {
         refreshModelPaths()
         refreshVoiceMemory()
         applySttPreference(providerStore)
+        applyPostCallModel(providerStore.batchWhisperModel)
         applyProviderConfig(providerStore)
         // Порядок важен: сперва признак готовности русского движка, потом
         // применение настройки — иначе выбор, сохранённый при живой
