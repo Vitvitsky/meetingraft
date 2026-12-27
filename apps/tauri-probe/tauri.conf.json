@@ -1,0 +1,12 @@
+{
+  "productName": "MeetingRaft Probe",
+  "version": "0.1.0",
+  "identifier": "dev.meetingraft.captureprobe",
+  "build": { "frontendDist": "ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{ "title": "MeetingRaft · Проверка записи", "width": 600, "height": 400 }],
+    "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'" }
+  },
+  "bundle": { "active": false, "icon": [] }
+}
