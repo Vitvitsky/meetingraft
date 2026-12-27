@@ -1,5 +1,6 @@
 mod editor;
 mod lab;
+use lab::reference::dataset::training;
 mod recording;
 pub use recording::stop_before_exit;
 mod models;
@@ -159,10 +160,16 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
         .manage(Library::default())
         .manage(editor::Preparation::default())
         .manage(lab::Lab::default())
+        .manage(std::sync::Arc::new(training::Job::default()))
         .manage(std::sync::Arc::new(
             lab::reference::dataset::Export::default(),
         ))
         .invoke_handler(tauri::generate_handler![
+            training::training_catalog,
+            training::training_start,
+            training::training_progress,
+            training::training_delete,
+            training::training_reveal,
             library_list,
             library_detail,
             lab::reference::dataset::dataset_list,

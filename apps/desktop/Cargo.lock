@@ -1969,6 +1969,7 @@ dependencies = [
  "tauri-build",
  "tempfile",
  "uuid",
+ "whisper-rs",
 ]
 
 [[package]]

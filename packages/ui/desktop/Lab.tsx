@@ -78,7 +78,12 @@ type Run = Review & {
   elapsed: number[];
   rows: Row[];
 };
-const name = (m: string) => (m === "gigaam" ? "GigaAM v3" : "Whisper " + m);
+const name = (m: string) => {
+  const [base, key] = m.split("@");
+  return m === "gigaam"
+    ? "GigaAM v3"
+    : "Whisper " + base + (key ? " · " + key.slice(0, 8) : "");
+};
 const date = (ms: number) => new Date(ms).toLocaleString("ru-RU");
 function Results({
   run,
@@ -629,7 +634,11 @@ export function Lab({
       .then((c) => {
         if (active) {
           set(c);
-          pick(c.models.filter((m) => m !== "gigaam" || language === "ru"));
+          pick(
+            c.models.filter(
+              (m) => !m.includes("@") && (m !== "gigaam" || language === "ru"),
+            ),
+          );
         }
       })
       .catch((e) => {
@@ -867,7 +876,11 @@ export function Lab({
                     <FlaskConical />
                     <strong>{name(m)}</strong>
                     <small>
-                      {m === "gigaam" ? "Только русский" : "RU · EN · ES"}
+                      {m === "gigaam"
+                        ? "Только русский"
+                        : m.includes("@")
+                          ? "Обученная копия"
+                          : "RU · EN · ES"}
                     </small>
                   </button>
                 ))}

@@ -11,6 +11,7 @@ tauri-build = { version = "2", features = [] }
 gigaam = ["meetingraft-bench/gigaam"]
 
 [dependencies]
+whisper-rs = { version = "0.16", default-features = false }
 meetingraft-bench = { path = "../../rust/crates/bench", features = ["whisper"] }
 meetingraft-stt = { path = "../../rust/crates/stt", features = ["whisper"] }
 tempfile = "3"

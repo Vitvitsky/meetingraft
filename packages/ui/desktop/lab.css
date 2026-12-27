@@ -207,3 +207,25 @@
   width: 100%;
   resize: vertical;
 }
+.training label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.training .lab-flex label {
+  flex: 1 1 124px;
+}
+.training select {
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.training .lab-choices .lab-score {
+  background: var(--card);
+}
+.training .wer-rate {
+  font-size: 30px;
+  font-variant-numeric: tabular-nums;
+}
