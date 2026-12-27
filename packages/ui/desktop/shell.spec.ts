@@ -587,6 +587,7 @@ test("Лаборатория · сравнение, отмена, голосов
               index: number;
               choice: number | null;
               cancel: boolean;
+              change: { index: number; text: string | null; training: boolean };
             },
           ) => {
             const result = JSON.parse(sessionStorage.getItem("lab") ?? "null");
@@ -610,6 +611,9 @@ test("Лаборатория · сравнение, отмена, голосов
               case "lab_catalog":
                 return {
                   models,
+                  references: JSON.parse(
+                    sessionStorage.getItem("examples") ?? "[]",
+                  ),
                   history: result
                     ? [
                         {
@@ -649,10 +653,41 @@ test("Лаборатория · сравнение, отмена, голосов
                       elapsed: [4310, 11945, 2000],
                       preview: false,
                       rows,
+                      block_reader: true,
+                      checked: [null, null],
+                      totals: null,
                     }),
                   );
                 }
                 return status;
+              case "lab_forget":
+                sessionStorage.removeItem("examples");
+                break;
+              case "lab_reference": {
+                const { index, text, training } = args.change;
+                const reference = {
+                  channel: "mic",
+                  start: 1100,
+                  end: 5800,
+                  text,
+                  training,
+                };
+                const scores = [3, 0, 1].map((n) => ({
+                  words: 4,
+                  substitutions: n ? 1 : 0,
+                  insertions: n === 3 ? 2 : 0,
+                  deletions: 0,
+                  rate: n / 4,
+                }));
+                result.checked[index] = text ? { reference, scores } : null;
+                result.totals = text ? scores : null;
+                sessionStorage.setItem(
+                  "examples",
+                  JSON.stringify(text ? [reference] : []),
+                );
+                sessionStorage.setItem("lab", JSON.stringify(result));
+                return result;
+              }
               case "lab_run":
                 return result;
               case "lab_audio": {
@@ -692,16 +727,35 @@ test("Лаборатория · сравнение, отмена, голосов
   await page.getByText("Прослушать").click();
   await expect(page.getByText("Остановить")).toBeVisible();
   await page.getByText("Остановить").click();
+  await expect(page.getByText("WER · проверено 0 из 2")).toBeVisible();
+  await page.getByText("Создать эталон").click();
+  const draft = page.getByLabel("Текст эталона");
+  await expect(draft).toHaveValue("Проверим новый релиз LLM.");
+  await expect(page.getByLabel("Следующая реплика")).toBeDisabled();
+  await expect(
+    page.getByLabel("Включить в выборку для дообучения"),
+  ).not.toBeChecked();
+  await draft.fill("Проверим новый релиз LLM!");
+  await page.getByLabel("Включить в выборку для дообучения").check();
+  await page.getByText("Подтвердить эталон").click();
+  await expect(page.getByText("WER · проверено 1 из 2")).toBeVisible();
+  await expect(page.getByText("WER 75%")).toBeVisible();
+  await expect(page.getByText("WER 0%")).toBeVisible();
   await page.screenshot({ path: info.outputPath("lab.png") });
   await page.getByLabel("Следующая реплика").click();
   await page.getByRole("button", { name: /GigaAM v3/ }).click();
   await page.getByText("Собранный текст").click();
+  await expect(page.getByLabel("Эталонная расшифровка")).toHaveValue(
+    "00:00:01 · Микрофон\nПроверим новый релиз LLM!",
+  );
   await expect(page.getByLabel("Собранный текст")).toHaveValue(
     "00:00:01 · Микрофон\nПроверим новый релиз LLM.\n\n00:00:08 · Система\nДа, проверим.",
   );
   await page.reload();
   await page.getByText("Лаборатория", { exact: true }).click();
+  await expect(page.getByText(/В выборке для дообучения · 1/)).toBeVisible();
   await page.locator(".lab-history").click();
+  await expect(page.getByText("WER · проверено 1 из 2")).toBeVisible();
   await expect(page.getByText("Выбрано 2 из 2")).toBeVisible();
   await page.getByText("Снять выбор").click();
   await expect(page.getByText("Выбрано 1 из 2")).toBeVisible();
@@ -719,4 +773,9 @@ test("Лаборатория · сравнение, отмена, голосов
   await expect(
     page.getByText("Для этой встречи ещё нет сравнений."),
   ).toBeVisible();
+  await page.locator(".lab-collection summary").click();
+  await page.getByLabel("Только выборка для дообучения").check();
+  await page.getByLabel("Удалить эталон").click();
+  await page.getByText("Удалить из всех прогонов").click();
+  await expect(page.locator(".lab-collection")).toHaveCount(0);
 });

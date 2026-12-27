@@ -135,3 +135,30 @@
     min-height: 130px;
   }
 }
+.lab-wer small {
+  display: block;
+}
+.lab-wer summary {
+  color: var(--mut);
+  font-size: 13px;
+}
+.lab summary {
+  cursor: pointer;
+}
+.lab-reference textarea {
+  width: 100%;
+  resize: vertical;
+}
+.lab-ref-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  line-height: 1.55;
+  flex-basis: 240px;
+}
+.lab-collection .lab-flex {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.lab .mr-comparison > span:first-child {
+  flex-wrap: wrap;
+}

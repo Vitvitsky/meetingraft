@@ -23,7 +23,39 @@ type Summary = {
   chosen: number;
   preview: boolean;
 };
-type Catalog = { invalid: number; models: string[]; history: Summary[] };
+type Reference = {
+  channel: string;
+  start: number;
+  end: number;
+  text: string;
+  training: boolean;
+};
+type Score = {
+  words: number;
+  substitutions: number;
+  insertions: number;
+  deletions: number;
+  rate: number;
+};
+type Review = {
+  checked: ({ reference: Reference; scores: Score[] } | null)[];
+  totals: Score[] | null;
+};
+const percent = (s: Score) =>
+  (s.rate * 100).toLocaleString("ru-RU", { maximumFractionDigits: 2 }) + "%";
+const counts = (s: Score) =>
+  "Замен " +
+  s.substitutions +
+  " · Вставок " +
+  s.insertions +
+  " · Пропусков " +
+  s.deletions;
+type Catalog = {
+  references: Reference[];
+  invalid: number;
+  models: string[];
+  history: Summary[];
+};
 type Progress = {
   meeting: string;
   model: string;
@@ -41,7 +73,8 @@ type Row = {
   texts: string[];
   choice: number | null;
 };
-type Run = {
+type Run = Review & {
+  block_reader: boolean;
   id: string;
   meeting: string;
   language: string;
@@ -61,7 +94,8 @@ const stamp = (ms: number) =>
   ]
     .map((n) => String(n).padStart(2, "0"))
     .join(":");
-const channel = (r: Row) => (r.channel === "mic" ? "Микрофон" : "Система");
+const channel = (r: Row | Reference) =>
+  r.channel === "mic" ? "Микрофон" : "Система";
 
 function Results({
   run,
@@ -86,6 +120,46 @@ function Results({
   const [summary, view] = useState(false);
   const [confirm, ask] = useState(false);
   const row = rows[index];
+  const [review, update] = useState<Review>(run);
+  const [draft, write] = useState<string | null>(null);
+  const [training, include] = useState(false);
+  const current = review.checked[index];
+  const verified = review.checked.filter(Boolean).length;
+  const locked = saving || draft !== null;
+  const pending = review.checked.findIndex((v, i) => !v && i > index);
+  function editReference() {
+    write(
+      current?.reference.text ??
+        (row.choice === null ? "" : row.texts[row.choice]),
+    );
+    include(current?.reference.training ?? false);
+    onBusy(true);
+  }
+  async function saveReference(text: string | null) {
+    wait(true);
+    onBusy(true);
+    fail("");
+    try {
+      const data = await invoke<Run>("lab_reference", {
+        id: run.meeting,
+        change: {
+          run: run.id,
+          index,
+          previous: current?.reference ?? null,
+          text,
+          training,
+        },
+      });
+      update({ checked: data.checked, totals: data.totals });
+      write(null);
+      onBusy(false);
+    } catch (e) {
+      fail(String(e));
+      onBusy(draft !== null);
+    } finally {
+      wait(false);
+    }
+  }
   const differences = rows
     .map((r, i) => (new Set(r.texts).size > 1 ? i : -1))
     .filter((i) => i >= 0);
@@ -99,7 +173,7 @@ function Results({
     fail("");
   }
   async function choose(choice: number | null) {
-    if (saving || choice === row.choice) return;
+    if (locked || choice === row.choice) return;
     wait(true);
     onBusy(true);
     fail("");
@@ -131,7 +205,7 @@ function Results({
   return (
     <>
       <div className="lab-flex">
-        <Button disabled={saving} onClick={back}>
+        <Button disabled={locked} onClick={back}>
           <ChevronLeft />К прогонам
         </Button>
         <small>
@@ -140,7 +214,7 @@ function Results({
         </small>
         <span className="grow" />
         <Button
-          disabled={saving}
+          disabled={locked}
           onClick={() => {
             player.stop();
             view(!summary);
@@ -150,9 +224,9 @@ function Results({
         </Button>
         <Modal
           title="Удалить прогон?"
-          description="Результаты моделей и ваш выбор в этом прогоне будут удалены. Запись и исходная расшифровка сохранятся."
+          description="Результаты моделей и ваш выбор в этом прогоне будут удалены. Запись, исходная расшифровка и эталоны сохранятся."
           trigger={
-            <Button disabled={saving} aria-label="Удалить прогон">
+            <Button disabled={locked} aria-label="Удалить прогон">
               <Trash2 />
             </Button>
           }
@@ -160,11 +234,14 @@ function Results({
           onOpenChange={ask}
           closeLabel="Закрыть"
         >
-          <Button variant="danger" disabled={saving} onClick={remove}>
+          <Button variant="danger" disabled={locked} onClick={remove}>
             Удалить результаты
           </Button>
         </Modal>
       </div>
+      {!run.block_reader && (
+        <Feedback message="Прогон из ранней версии мог пропустить речь после 30 секунд непрерывной дорожки. Повторите сравнение для длинной записи." />
+      )}
       <div className="lab-score">
         <div className="lab-flex">
           <strong>
@@ -183,6 +260,38 @@ function Results({
           ))}
         </div>
       </div>
+      <section className="lab-score lab-wer">
+        <div className="lab-flex">
+          <strong>
+            WER · проверено {verified} из {rows.length}
+          </strong>
+          <span className="grow" />
+          {review.totals && (
+            <small>Слов в эталоне · {review.totals[0].words}</small>
+          )}
+        </div>
+        {review.totals ? (
+          <div className="lab-choices">
+            {review.totals.map((s, i) => (
+              <div key={run.models[i]}>
+                <span>{name(run.models[i])}</span> <b>{percent(s)}</b>
+                <small>{counts(s)}</small>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <small>Подтвердите первый эталон, чтобы оценить модели.</small>
+        )}
+        <details>
+          <summary>Как считается WER</summary>
+          <small>
+            Сумма замен, вставок и пропусков по проверенным репликам делится на
+            общее число слов в эталонах. Чем меньше, тем лучше. Регистр,
+            пунктуация и различие е/ё не учитываются. При большом числе вставок
+            возможен результат выше 100%.
+          </small>
+        </details>
+      </section>
       {error && <Feedback error message={error} />}
       {summary ? (
         <>
@@ -208,25 +317,51 @@ function Results({
               .join("\n\n")}
             placeholder="Выберите варианты в сравнении"
           />
+          {verified > 0 && (
+            <>
+              <h2>
+                Эталонная расшифровка · {verified} из {rows.length}
+              </h2>
+              <textarea
+                readOnly
+                aria-label="Эталонная расшифровка"
+                rows={10}
+                value={review.checked
+                  .flatMap((c) =>
+                    c
+                      ? [
+                          stamp(c.reference.start) +
+                            " · " +
+                            channel(c.reference) +
+                            "\n" +
+                            c.reference.text,
+                        ]
+                      : [],
+                  )
+                  .join("\n\n")}
+              />
+            </>
+          )}
         </>
       ) : (
         <>
           <div className="lab-flex">
             <Button
               aria-label="Предыдущая реплика"
-              disabled={!pos || saving}
+              disabled={!pos || locked}
               onClick={() => step(visible[pos - 1])}
             >
               <ChevronLeft />
             </Button>
             <select
               aria-label="Реплика"
-              disabled={saving}
+              disabled={locked}
               value={index}
               onChange={(e) => step(Number(e.target.value))}
             >
               {visible.map((i) => (
                 <option key={i} value={i}>
+                  {review.checked[i] ? "Эталон · " : ""}
                   {rows[i].choice !== null ? "✓ " : ""}
                   {i + 1} · {stamp(rows[i].start)} · {channel(rows[i])}
                 </option>
@@ -234,7 +369,7 @@ function Results({
             </select>
             <Button
               aria-label="Следующая реплика"
-              disabled={pos === visible.length - 1 || saving}
+              disabled={pos === visible.length - 1 || locked}
               onClick={() => step(visible[pos + 1])}
             >
               <ChevronRight />
@@ -244,7 +379,7 @@ function Results({
               <input
                 type="checkbox"
                 checked={only}
-                disabled={saving || !differences.length}
+                disabled={locked || !differences.length}
                 onChange={(e) => {
                   filter(e.target.checked);
                   if (e.target.checked && !differences.includes(index))
@@ -296,12 +431,119 @@ function Results({
             </Button>
           </div>
           {player.error && <Feedback error message={player.error} />}
+          <section className="lab-score lab-reference">
+            <div className="lab-flex">
+              <strong>Эталон реплики</strong>
+              {current && (
+                <Badge>
+                  {current.reference.training ? "В выборке" : "Проверено"}
+                </Badge>
+              )}
+              <span className="grow" />
+              {draft === null && (
+                <>
+                  {verified < rows.length && (
+                    <Button
+                      variant="quiet"
+                      disabled={saving}
+                      onClick={() => {
+                        filter(false);
+                        step(
+                          pending >= 0
+                            ? pending
+                            : review.checked.findIndex((v) => !v),
+                        );
+                      }}
+                    >
+                      К непроверенной
+                    </Button>
+                  )}
+                  <Button disabled={saving} onClick={editReference}>
+                    {current ? "Изменить эталон" : "Создать эталон"}
+                  </Button>
+                </>
+              )}
+            </div>
+            {draft === null ? (
+              current ? (
+                <div className="lab-ref-text">{current.reference.text}</div>
+              ) : (
+                <small>
+                  Выберите вариант ниже или введите текст с нуля. Проверьте его
+                  по аудио.
+                </small>
+              )
+            ) : (
+              <>
+                <textarea
+                  aria-label="Текст эталона"
+                  autoFocus
+                  disabled={saving}
+                  rows={3}
+                  value={draft}
+                  onChange={(e) => write(e.target.value)}
+                  placeholder="Запишите дословно то, что слышите"
+                />
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={training}
+                    disabled={saving}
+                    onChange={(e) => include(e.target.checked)}
+                  />{" "}
+                  Включить в выборку для дообучения
+                </label>
+                <small>
+                  Подтверждённый текст используется для WER во всех прогонах
+                  этого фрагмента. Аудио остаётся на устройстве.
+                </small>
+                <div className="lab-flex">
+                  {current && (
+                    <Modal
+                      title="Удалить эталон?"
+                      description="Реплика исчезнет из выборки и расчёта WER во всех прогонах этой встречи."
+                      trigger={
+                        <Button disabled={saving}>Удалить эталон</Button>
+                      }
+                      closeLabel="Закрыть"
+                    >
+                      <Button
+                        variant="danger"
+                        disabled={saving}
+                        onClick={() => saveReference(null)}
+                      >
+                        Удалить из всех прогонов
+                      </Button>
+                    </Modal>
+                  )}
+                  <span className="grow" />
+                  <Button
+                    disabled={saving}
+                    onClick={() => {
+                      write(null);
+                      fail("");
+                      onBusy(false);
+                    }}
+                  >
+                    Отменить
+                  </Button>
+                  <Button
+                    variant="primary"
+                    disabled={saving || !draft.trim()}
+                    onClick={() => saveReference(draft)}
+                  >
+                    Подтвердить эталон
+                  </Button>
+                </div>
+              </>
+            )}
+          </section>
           <div className="lab-flex">
             <h2>Какой вариант точнее?</h2>
             <span className="grow" />
             {row.choice !== null && (
               <Button
-                disabled={saving}
+                disabled={locked}
                 variant="quiet"
                 onClick={() => choose(null)}
               >
@@ -310,12 +552,16 @@ function Results({
               </Button>
             )}
           </div>
-          <div className="lab-choices" aria-busy={saving}>
+          <div
+            className="lab-choices"
+            inert={draft !== null}
+            aria-busy={saving}
+          >
             {row.texts.map((text, i) => (
               <Comparison
                 key={i}
                 model={name(run.models[i])}
-                duration=""
+                duration={current ? "WER " + percent(current.scores[i]) : ""}
                 selected={row.choice === i}
                 onSelect={() => choose(i)}
               >
@@ -346,7 +592,7 @@ function Results({
             </small>
             <span className="grow" />
             <Button
-              disabled={saving || count === rows.length}
+              disabled={locked || count === rows.length}
               onClick={() => {
                 filter(false);
                 const next = rows.findIndex(
@@ -379,6 +625,7 @@ export function Lab({
   const [id, select] = useState(
     recordings.find((m) => m.id === selected)?.id ?? recordings[0]?.id ?? "",
   );
+  const [trainingOnly, filterTraining] = useState(false);
   const [catalog, set] = useState<Catalog>();
   const [ids, pick] = useState<string[]>([]);
   const [language, lang] = useState("ru");
@@ -392,6 +639,7 @@ export function Lab({
   useEffect(() => {
     if (!id) return;
     let active = true;
+    filterTraining(false);
     set(undefined);
     invoke<Catalog>("lab_catalog", { id })
       .then((c) => {
@@ -464,6 +712,26 @@ export function Lab({
       fail(String(e));
       onBusy(false);
       wait(false);
+    }
+  }
+  async function forget(reference: Reference) {
+    wait(true);
+    onBusy(true);
+    fail("");
+    try {
+      await invoke("lab_forget", { id, reference });
+      set(
+        (c) =>
+          c && {
+            ...c,
+            references: c.references.filter((r) => r !== reference),
+          },
+      );
+    } catch (e) {
+      fail(String(e));
+    } finally {
+      wait(false);
+      onBusy(false);
     }
   }
   async function open(key: string) {
@@ -624,6 +892,63 @@ export function Lab({
                   Сравнить модели
                 </Button>
               </div>
+              {catalog.references.length > 0 && (
+                <details className="lab-score lab-collection">
+                  <summary>
+                    Эталоны встречи · {catalog.references.length} · В выборке
+                    для дообучения ·{" "}
+                    {catalog.references.filter((r) => r.training).length}
+                  </summary>
+                  <p>
+                    Текст связан с исходной дорожкой и удаляется вместе с аудио.
+                    Для правки откройте прогон с этой репликой.
+                  </p>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={trainingOnly}
+                      onChange={(e) => filterTraining(e.target.checked)}
+                    />{" "}
+                    Только выборка для дообучения
+                  </label>
+                  {trainingOnly &&
+                    !catalog.references.some((r) => r.training) && (
+                      <p>В выборке пока нет реплик этой встречи.</p>
+                    )}
+                  {catalog.references
+                    .filter((r) => !trainingOnly || r.training)
+                    .map((r) => (
+                      <div
+                        key={r.channel + "-" + r.start + "-" + r.end}
+                        className="lab-flex"
+                      >
+                        <small>
+                          {stamp(r.start)} · {channel(r)}
+                        </small>
+                        {r.training && <Badge>В выборке</Badge>}
+                        <span className="grow lab-ref-text">{r.text}</span>
+                        <Modal
+                          title="Удалить эталон?"
+                          description="Реплика исчезнет из выборки и расчёта WER во всех прогонах этой встречи."
+                          trigger={
+                            <Button disabled={busy} aria-label="Удалить эталон">
+                              <Trash2 />
+                            </Button>
+                          }
+                          closeLabel="Закрыть"
+                        >
+                          <Button
+                            variant="danger"
+                            disabled={busy}
+                            onClick={() => forget(r)}
+                          >
+                            Удалить из всех прогонов
+                          </Button>
+                        </Modal>
+                      </div>
+                    ))}
+                </details>
+              )}
               <h2>История прогонов</h2>
               {catalog.invalid > 0 && (
                 <Feedback
