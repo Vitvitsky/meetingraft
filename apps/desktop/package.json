@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "build": "tauri build --debug --bundles app",
+    "postbuild": "node -e \"if(process.platform==='darwin')require('node:child_process').execFileSync('bash',['capture.sh'],{stdio:'inherit'})\"",
     "start": "npm run build && open 'target/debug/bundle/macos/MeetingRaft Desktop.app'"
   },
   "devDependencies": {

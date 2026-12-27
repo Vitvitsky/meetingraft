@@ -10,7 +10,7 @@ pub(crate) struct State {
     persisted: bool,
 }
 
-fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(app
         .path()
         .data_dir()

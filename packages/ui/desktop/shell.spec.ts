@@ -228,3 +228,125 @@ test("Независимые назначения и несколько лока
       .evaluate((el) => el.scrollWidth - el.clientWidth),
   ).toBe(0);
 });
+
+test("Запись двух входов, титры, восстановление окна и возврат в библиотеку", async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "__TAURI__", {
+      value: {
+        window: { getCurrentWindow: () => ({ setTheme: async () => {} }) },
+        core: {
+          invoke: async (command: string) => {
+            const status = sessionStorage.getItem("phase") || "idle";
+            switch (command) {
+              case "recording_status":
+                return {
+                  status,
+                  id: "new",
+                  seconds: 73,
+                  mic: 0.36,
+                  system: 0.78,
+                  lines: [
+                    { channel: "mic", text: "Обсудим план проекта." },
+                    {
+                      channel: "system",
+                      text: "Давайте начнём с релиза.",
+                      partial: true,
+                    },
+                  ],
+                };
+              case "recording_start":
+                sessionStorage.setItem("phase", "recording");
+                break;
+              case "recording_stop":
+                sessionStorage.setItem("phase", "finished");
+                break;
+              case "recording_dismiss":
+                sessionStorage.setItem("phase", "idle");
+                sessionStorage.setItem("saved", "yes");
+                break;
+              case "library_list":
+                return sessionStorage.getItem("saved")
+                  ? [
+                      {
+                        id: "new",
+                        title: "Новая встреча",
+                        startedAt: 1700000000000,
+                        duration: 73000,
+                        hasFinal: true,
+                        artifactCount: 0,
+                        audioDeleted: false,
+                      },
+                    ]
+                  : [];
+              case "library_detail":
+                return {
+                  channels: ["mic", "system"],
+                  documents: [
+                    { title: "Финал", body: "План релиза", stale: false },
+                  ],
+                };
+              default:
+                throw "Нет команды";
+            }
+          },
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByText("Новая запись").click();
+  await page.getByText("Начать запись").click();
+  await expect(page.getByText("Идёт запись")).toBeVisible();
+  await expect(page.getByRole("meter")).toHaveCount(2);
+  await expect(page.getByText("Обсудим план проекта.")).toBeVisible();
+  await expect(page.getByText("Давайте начнём с релиза.")).toBeVisible();
+  await expect(page.getByText("Модели", { exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Светлая" }).click();
+  await page.reload();
+  await expect(page.locator(".rec time")).toHaveText("00:01:13");
+  await page.screenshot({ path: info.outputPath("recording.png") });
+  await page.setViewportSize({ width: 740, height: 540 });
+  await page.getByRole("button", { name: "Тёмная" }).click();
+  await expect(page.getByText("Остановить")).toBeInViewport();
+  await page.getByText("Остановить").click();
+  await page.getByText("Открыть встречу").click();
+  await expect(page.getByText("План релиза")).toBeVisible();
+});
+
+test("Ошибка системного канала не показывает успешную запись", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    let started = false;
+    Object.defineProperty(window, "__TAURI__", {
+      value: {
+        window: { getCurrentWindow: () => ({ setTheme: async () => {} }) },
+        core: {
+          invoke: async (command: string) => {
+            if (command === "library_list") return [];
+            if (command === "recording_start") started = true;
+            if (command === "recording_dismiss") started = false;
+            return {
+              status: started ? "error" : "idle",
+              id: "",
+              seconds: 0,
+              lines: [],
+              error: started ? "Системный звук недоступен" : "",
+            };
+          },
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByText("Новая запись").click();
+  await page.getByText("Начать запись").click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Системный звук недоступен",
+  );
+  await expect(page.getByText("Встреча сохранена")).toHaveCount(0);
+  await page.getByText("К библиотеке").click();
+  await expect(page.getByText("Новая запись")).toBeEnabled();
+});
