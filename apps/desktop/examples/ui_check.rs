@@ -106,6 +106,21 @@ fn check(window: &WebviewWindow) -> Result<(), String> {
                 return Err("Не удалось загрузить выборку".into());
             }
             println!("Выборка загружена без экспорта");
+            evaluate(
+                window,
+                "document.querySelector('.training-open').click();true",
+            )?;
+            let script = "document.querySelector('.training')?.dataset.ready==='true'";
+            for _ in 0..50 {
+                if evaluate(window, script)? == "true" {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+            if evaluate(window, script)? != "true" {
+                return Err("Не удалось открыть историю обучения".into());
+            }
+            println!("Экран дообучения открыт без запуска эксперимента");
         }
         evaluate(
             window,

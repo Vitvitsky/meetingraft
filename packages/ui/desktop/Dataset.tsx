@@ -1,3 +1,4 @@
+import { Training } from "./Training";
 import { useEffect, useState } from "react";
 import {
   ChevronLeft,
@@ -36,6 +37,7 @@ export function Dataset({
   back: () => void;
 }) {
   const player = useSegmentPlayer("");
+  const [trainingView, openTraining] = useState(false);
   const [data, set] = useState<Collection>();
   const [revision, load] = useState(0);
   const [error, fail] = useState("");
@@ -144,6 +146,15 @@ export function Dataset({
       onBusy(false);
     }
   }
+  if (trainingView)
+    return (
+      <Training
+        items={batch}
+        labels={labels}
+        back={() => openTraining(false)}
+        onBusy={onBusy}
+      />
+    );
   return (
     <main className="lab dataset">
       <div className="lab-flex">
@@ -305,6 +316,16 @@ export function Dataset({
                 <small>
                   Выбрано · {selected.length} · {duration(total(batch))}
                 </small>
+                <Button
+                  className="training-open"
+                  disabled={busy}
+                  onClick={() => {
+                    player.stop();
+                    openTraining(true);
+                  }}
+                >
+                  Дообучение
+                </Button>
                 <Modal
                   title="Экспортировать датасет?"
                   description="В файлах будут голоса и полный текст выбранных реплик. Копии сохранятся после удаления встреч. Удалять их нужно отдельно."
@@ -368,7 +389,7 @@ export function Dataset({
                 <div className="lab-flex">
                   <input
                     type="checkbox"
-                    aria-label={"В экспорт · " + (i + 1)}
+                    aria-label={"Выбрать реплику · " + (i + 1)}
                     disabled={busy || !r.training}
                     checked={selected.includes(i)}
                     onChange={(e) =>

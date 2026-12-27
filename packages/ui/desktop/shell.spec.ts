@@ -892,7 +892,7 @@ test("Выборка · проверка, фильтры, явный экспо�
   await page.getByText("Исключить из выборки").click();
   await expect(page.locator(".dataset-row")).toHaveCount(0);
   await page.getByLabel("Состав выборки").selectOption("all");
-  await expect(page.getByLabel("В экспорт · 3")).toBeDisabled();
+  await expect(page.getByLabel("Выбрать реплику · 3")).toBeDisabled();
   await page.getByLabel("Поиск по эталонам").fill("Третья");
   await page.getByText("Добавить в выборку").click();
   await page.getByText("Править", { exact: true }).click();
@@ -901,7 +901,7 @@ test("Выборка · проверка, фильтры, явный экспо�
   await page.getByLabel("Поиск по эталонам").fill("");
   await page.getByLabel("Встреча в выборке").selectOption("two");
   await page.getByLabel("Все доступные").check();
-  await expect(page.getByLabel("В экспорт · 3")).toBeChecked();
+  await expect(page.getByLabel("Выбрать реплику · 3")).toBeChecked();
   await page.screenshot({ path: info.outputPath("dataset.png") });
   await page.getByText("Экспортировать", { exact: true }).click();
   await page.getByText("Сохранить на устройстве").click();
@@ -921,4 +921,170 @@ test("Выборка · проверка, фильтры, явный экспо�
       .locator(".dataset")
       .evaluate((el) => el.scrollWidth - el.clientWidth),
   ).toBe(0);
+});
+
+test("Обучение · контрольная встреча, отмена, WER и удаление копии", async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    let cancel = () => {};
+    let attempt = 0;
+    const before = {
+      rate: 0.25,
+      words: 4,
+      substitutions: 1,
+      insertions: 0,
+      deletions: 0,
+    };
+    const report = {
+      key: "12345678",
+      created: 1700000000000,
+      model: "base",
+      language: "ru",
+      epochs: 2,
+      train: 2,
+      test: 1,
+      holdout: "one",
+      loss: [0.6, 0.5, 0.4],
+      before,
+      after: { ...before, rate: 0.5, substitutions: 2 },
+    };
+    const items = ["one", "two", "two"].map((id, i) => ({
+      id,
+      reference: {
+        start: i * 2000,
+        end: i * 2000 + 1000,
+        training: true,
+        channel: i ? "system" : "mic",
+        text: "Тест",
+      },
+    }));
+    Object.defineProperty(window, "__TAURI__", {
+      value: {
+        window: { getCurrentWindow: () => ({ setTheme: async () => {} }) },
+        core: {
+          invoke: async (
+            command: string,
+            args: {
+              request: { items: typeof items; holdout: string; epochs: number };
+              cancel: boolean;
+              key: string;
+            },
+          ) => {
+            const saved = sessionStorage.getItem("trained");
+            switch (command) {
+              case "library_list":
+                return ["one", "two"].map((id, i) => ({
+                  id,
+                  title: "Тест " + i,
+                  startedAt: 1700000000000 + i,
+                  hasAudio: true,
+                  hasFinal: true,
+                  duration: 9000,
+                  artifactCount: 0,
+                }));
+              case "library_detail":
+                return { channels: ["mic", "system"], documents: [] };
+              case "recording_status":
+                return null;
+              case "lab_catalog":
+                return {
+                  references: [],
+                  history: [],
+                  models: saved ? ["base", "base@12345678"] : ["base"],
+                  invalid: 0,
+                };
+              case "lab_status":
+                return { running: false };
+              case "dataset_list":
+                return {
+                  items: structuredClone(items),
+                  folder: "/local/exports",
+                  unavailable: 0,
+                };
+              case "training_catalog":
+                return {
+                  models: ["base"],
+                  reports: saved ? [report] : [],
+                  invalid: 0,
+                };
+              case "training_progress":
+                if (args.cancel) cancel();
+                return {
+                  running: true,
+                  stage: "Обучение",
+                  cancel: args.cancel,
+                  done: 1,
+                  total: 8,
+                };
+              case "training_start":
+                if (
+                  args.request.items.length !== 3 ||
+                  args.request.holdout !== "one" ||
+                  args.request.epochs !== 2
+                )
+                  throw "Неверные настройки";
+                if (attempt++ === 0)
+                  return new Promise((_, reject) => {
+                    cancel = () => reject("Обучение отменено.");
+                  });
+                sessionStorage.setItem("trained", "yes");
+                return report;
+              case "training_delete":
+                if (args.key === "12345678")
+                  sessionStorage.removeItem("trained");
+                return;
+              default:
+                throw "Нет команды";
+            }
+          },
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByText("Лаборатория", { exact: true }).click();
+  await page.getByText("Выборка и экспорт").click();
+  const training = page.getByRole("button", {
+    name: "Дообучение",
+    exact: true,
+  });
+  await training.click();
+  await expect(page.getByText(/хотя бы двух встреч/)).toBeVisible();
+  await page.getByText("К выборке").click();
+  await page.getByLabel("Все доступные").check();
+  await training.click();
+  await page.getByLabel("Контрольная встреча").selectOption("one");
+  await page.getByLabel("Эпохи").selectOption("2");
+  await expect(page.getByText(/Обучение · 2 репл/)).toBeVisible();
+  await page.getByText("Начать дообучение").click();
+  await page.getByText("Обучить на устройстве").click();
+  await expect(page.getByText("К выборке")).toBeDisabled();
+  await page.getByText("Отменить обучение").click();
+  await expect(page.getByText("Обучение отменено.")).toBeVisible();
+  await page.getByText("Начать дообучение").click();
+  await page.getByText("Обучить на устройстве").click();
+  await expect(page.getByText("WER вырос на 25 п. п.")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("training.png") });
+  await page.getByText("К выборке").click();
+  await page
+    .locator(".dataset")
+    .getByRole("button", { name: "Лаборатория", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: /Обученная копия/ }),
+  ).toHaveAttribute("aria-pressed", "false");
+  await page.getByText("Выборка и экспорт").click();
+  await training.click();
+  await page.getByRole("button", { name: "Тёмная" }).click();
+  await page.setViewportSize({ width: 740, height: 540 });
+  await expect(page.getByText("WER вырос на 25 п. п.")).toBeVisible();
+  expect(
+    await page
+      .locator(".training")
+      .evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBe(0);
+  await page.getByLabel("Удалить эксперимент").click();
+  await page.getByText("Удалить копию", { exact: true }).click();
+  await expect(page.getByText("История экспериментов")).toHaveCount(0);
 });

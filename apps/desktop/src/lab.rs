@@ -35,7 +35,9 @@ pub(crate) struct Progress {
 pub(crate) struct Lab(Arc<Mutex<Progress>>);
 
 pub(crate) fn active(app: &tauri::AppHandle) -> bool {
-    app.state::<Lab>().0.lock().unwrap().running
+    app.state::<Arc<reference::dataset::training::Job>>()
+        .running()
+        || app.state::<Lab>().0.lock().unwrap().running
         || app
             .state::<Arc<reference::dataset::Export>>()
             .running
@@ -87,6 +89,9 @@ fn models(root: &Path) -> Vec<String> {
     let mut ids = files.whisper;
     if cfg!(feature = "gigaam") && files.gigaam {
         ids.push("gigaam".into())
+    }
+    if let Ok(extra) = reference::dataset::training::trained(root) {
+        ids.extend(extra);
     }
     ids
 }
@@ -281,6 +286,13 @@ fn engine(
             stt::GigaamBatchTranscriber::open(root).map_err(|_| "Не удалось загрузить GigaAM.")?,
         ));
     }
+    let checkpoint;
+    let (root, model) = if let Some((base, key)) = model.split_once('@') {
+        checkpoint = reference::dataset::training::checkpoint(root, key)?;
+        (checkpoint.as_path(), base)
+    } else {
+        (root, model)
+    };
     Ok(Box::new(
         WhisperBatchTranscriber::open(root, model, LanguagePolicy::with_primary(language))
             .map_err(|_| "Не удалось загрузить Whisper.")?,

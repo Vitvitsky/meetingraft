@@ -53,7 +53,7 @@ pub(super) fn load(root: &Path, id: &str) -> Result<Vec<Reference>, String> {
     Ok(refs)
 }
 
-#[derive(Default, Clone, Serialize)]
+#[derive(Default, Clone, Serialize, Deserialize)]
 struct Score {
     words: usize,
     substitutions: usize,

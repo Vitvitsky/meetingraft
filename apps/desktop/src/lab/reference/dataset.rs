@@ -1,3 +1,4 @@
+pub(crate) mod training;
 use super::*;
 use meetingraft_bench::{dataset, wav};
 use std::collections::{HashMap, HashSet};
@@ -157,18 +158,18 @@ fn check(job: &Export) -> Result<(), String> {
     Ok(())
 }
 
-fn export(root: &Path, items: &[Item], job: &Export) -> Result<Receipt, String> {
-    let _guard = crate::editor::lock(root)?;
-    if items.is_empty() {
-        return Err("Выберите хотя бы одну реплику.".into());
-    }
+fn validate(
+    root: &Path,
+    items: &[Item],
+    check: impl Fn() -> Result<(), String>,
+) -> Result<LibrarySnapshot, String> {
     let (db, ids) = library(root)?;
     let available: HashSet<_> = ids.into_iter().collect();
     let mut groups = HashMap::new();
     let mut seen = HashSet::new();
     // Не доверяем снимку из окна: после просмотра отметку могли снять.
     for item in items {
-        check(job)?;
+        check()?;
         let r = &item.reference;
         if !r.training
             || !available.contains(&item.id)
@@ -184,6 +185,14 @@ fn export(root: &Path, items: &[Item], job: &Export) -> Result<Receipt, String> 
             return Err(STALE.into());
         }
     }
+    Ok(db)
+}
+fn export(root: &Path, items: &[Item], job: &Export) -> Result<Receipt, String> {
+    let _guard = crate::editor::lock(root)?;
+    if items.is_empty() {
+        return Err("Выберите хотя бы одну реплику.".into());
+    }
+    let db = validate(root, items, || check(job))?;
     let folder = root.join("exports");
     if folder.is_symlink() {
         return Err(OUTPUT.into());
