@@ -779,3 +779,146 @@ test("Лаборатория · сравнение, отмена, голосов
   await page.getByText("Удалить из всех прогонов").click();
   await expect(page.locator(".lab-collection")).toHaveCount(0);
 });
+
+test("Выборка · проверка, фильтры, явный экспорт и отмена", async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    const items = ["Первая", "Вторая", "Третья"].map((text, i) => ({
+      id: i ? "two" : "one",
+      reference: {
+        start: i * 2000,
+        end: i * 2000 + 1000,
+        training: i !== 2,
+        channel: i ? "system" : "mic",
+        text,
+      },
+    }));
+    let cancel: () => void = () => {};
+    let attempt = 0;
+    Object.defineProperty(window, "__TAURI__", {
+      value: {
+        window: { getCurrentWindow: () => ({ setTheme: async () => {} }) },
+        core: {
+          invoke: async (
+            command: string,
+            args: {
+              item: (typeof items)[number];
+              items: typeof items;
+              training: boolean;
+              text: string;
+              cancel: boolean;
+              key: string;
+            },
+          ) => {
+            switch (command) {
+              case "library_list":
+                return ["one", "two"].map((id, i) => ({
+                  id,
+                  title: "Тест " + i,
+                  startedAt: 1700000000000 + i,
+                  hasAudio: true,
+                  hasFinal: true,
+                  duration: 9000,
+                  artifactCount: 0,
+                }));
+              case "library_detail":
+                return { channels: ["mic", "system"], documents: [] };
+              case "recording_status":
+                return null;
+              case "lab_catalog":
+                return { references: [], history: [], models: [], invalid: 0 };
+              case "lab_status":
+                return { running: false };
+              case "dataset_list":
+                return {
+                  items: structuredClone(items),
+                  folder: "/local/exports",
+                  unavailable: 0,
+                };
+              case "dataset_audio": {
+                const buf = new ArrayBuffer(64004);
+                new DataView(buf).setUint32(0, 16000, true);
+                return buf;
+              }
+              case "dataset_update": {
+                const row = items.find(
+                  (r) => r.reference.start === args.item.reference.start,
+                )!;
+                row.reference = {
+                  ...row.reference,
+                  text: args.text,
+                  training: args.training,
+                };
+                return row.reference;
+              }
+              case "dataset_progress":
+                if (args.cancel) cancel();
+                return 0;
+              case "dataset_export":
+                if (
+                  args.items.length !== 1 ||
+                  args.items[0].reference.text !== "Правка" ||
+                  !args.items[0].reference.training
+                )
+                  throw "Неверная выборка";
+                if (attempt++ === 0)
+                  return new Promise((_, reject) => {
+                    cancel = () => reject("Экспорт отменён.");
+                  });
+                return { key: "demo", count: 1, duration_ms: 1000 };
+              case "dataset_reveal":
+                sessionStorage.setItem("opened", args.key);
+                return;
+              default:
+                throw "Нет команды";
+            }
+          },
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByText("Лаборатория", { exact: true }).click();
+  await page.getByText("Выборка и экспорт").click();
+  await expect(page.locator(".dataset-row")).toHaveCount(2);
+  await page.getByLabel("Прослушать реплику 1").click();
+  await page.getByLabel("Остановить", { exact: true }).click();
+  await page.getByLabel("Все доступные").check();
+  await page.getByLabel("Канал выборки").selectOption("system");
+  await expect(
+    page.getByText("Экспортировать", { exact: true }),
+  ).toBeDisabled();
+  await page.getByText("Исключить из выборки").click();
+  await expect(page.locator(".dataset-row")).toHaveCount(0);
+  await page.getByLabel("Состав выборки").selectOption("all");
+  await expect(page.getByLabel("В экспорт · 3")).toBeDisabled();
+  await page.getByLabel("Поиск по эталонам").fill("Третья");
+  await page.getByText("Добавить в выборку").click();
+  await page.getByText("Править", { exact: true }).click();
+  await page.getByLabel("Правка эталона").fill("Правка");
+  await page.getByText("Сохранить эталон").click();
+  await page.getByLabel("Поиск по эталонам").fill("");
+  await page.getByLabel("Встреча в выборке").selectOption("two");
+  await page.getByLabel("Все доступные").check();
+  await expect(page.getByLabel("В экспорт · 3")).toBeChecked();
+  await page.screenshot({ path: info.outputPath("dataset.png") });
+  await page.getByText("Экспортировать", { exact: true }).click();
+  await page.getByText("Сохранить на устройстве").click();
+  await page.getByText("Отменить экспорт").click();
+  await expect(page.getByText("Экспорт отменён.")).toBeVisible();
+  await page.getByRole("button", { name: "Тёмная" }).click();
+  await page.setViewportSize({ width: 740, height: 540 });
+  await page.getByText("Экспортировать", { exact: true }).click();
+  await page.getByText("Сохранить на устройстве").click();
+  await expect(page.getByText(/Датасет сохранён/)).toBeVisible();
+  await page.getByText("Открыть папку").click();
+  expect(await page.evaluate(() => sessionStorage.getItem("opened"))).toBe(
+    "demo",
+  );
+  expect(
+    await page
+      .locator(".dataset")
+      .evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBe(0);
+});

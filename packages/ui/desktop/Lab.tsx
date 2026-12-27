@@ -1,3 +1,4 @@
+import { type Reference, type Recording, stamp, channel } from "./labShared";
 import { useEffect, useState } from "react";
 import {
   ChevronLeft,
@@ -13,8 +14,8 @@ import { Button, Badge, Comparison, Feedback, Modal } from "../src";
 import { invoke } from "./bridge";
 import { useSegmentPlayer } from "./segmentPlayer";
 import "./lab.css";
+import { Dataset } from "./Dataset";
 
-type Recording = { id: string; label: string };
 type Summary = {
   id: string;
   created: number;
@@ -22,13 +23,6 @@ type Summary = {
   count: number;
   chosen: number;
   preview: boolean;
-};
-type Reference = {
-  channel: string;
-  start: number;
-  end: number;
-  text: string;
-  training: boolean;
 };
 type Score = {
   words: number;
@@ -86,17 +80,6 @@ type Run = Review & {
 };
 const name = (m: string) => (m === "gigaam" ? "GigaAM v3" : "Whisper " + m);
 const date = (ms: number) => new Date(ms).toLocaleString("ru-RU");
-const stamp = (ms: number) =>
-  [
-    Math.floor(ms / 3600000),
-    Math.floor(ms / 60000) % 60,
-    Math.floor(ms / 1000) % 60,
-  ]
-    .map((n) => String(n).padStart(2, "0"))
-    .join(":");
-const channel = (r: Row | Reference) =>
-  r.channel === "mic" ? "Микрофон" : "Система";
-
 function Results({
   run,
   back,
@@ -625,6 +608,7 @@ export function Lab({
   const [id, select] = useState(
     recordings.find((m) => m.id === selected)?.id ?? recordings[0]?.id ?? "",
   );
+  const [collection, browse] = useState(false);
   const [trainingOnly, filterTraining] = useState(false);
   const [catalog, set] = useState<Catalog>();
   const [ids, pick] = useState<string[]>([]);
@@ -747,11 +731,23 @@ export function Lab({
       onBusy(false);
     }
   }
+  if (collection)
+    return (
+      <Dataset
+        recordings={recordings}
+        onBusy={onBusy}
+        back={() => {
+          browse(false);
+          reload((v) => v + 1);
+        }}
+      />
+    );
   if (!id)
     return (
       <main>
         <h1>Лаборатория</h1>
         <Feedback message="Для сравнения нужна завершённая встреча с сохранённым аудио." />
+        <Button onClick={() => browse(true)}>Выборка и экспорт</Button>
       </main>
     );
   return (
@@ -759,6 +755,18 @@ export function Lab({
       <div className="heading">
         <h1>Лаборатория</h1>
         <Badge>Локально</Badge>
+        {!run && (
+          <>
+            <span className="grow" />
+            <Button
+              className="lab-browse"
+              disabled={busy || !!progress}
+              onClick={() => browse(true)}
+            >
+              Выборка и экспорт
+            </Button>
+          </>
+        )}
       </div>
       {error && <Feedback error message={error} />}
       {run ? (

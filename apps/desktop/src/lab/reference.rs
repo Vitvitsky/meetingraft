@@ -1,3 +1,4 @@
+pub(crate) mod dataset;
 use super::*;
 use meetingraft_bench::wer::{normalize, wer, WerReport};
 
@@ -264,6 +265,7 @@ pub(super) fn check_fixture(root: &Path, run: &Run) {
             .count(),
         1
     );
+    dataset::check_fixture(root, text);
 }
 
 #[cfg(test)]

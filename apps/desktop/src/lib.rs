@@ -159,9 +159,18 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
         .manage(Library::default())
         .manage(editor::Preparation::default())
         .manage(lab::Lab::default())
+        .manage(std::sync::Arc::new(
+            lab::reference::dataset::Export::default(),
+        ))
         .invoke_handler(tauri::generate_handler![
             library_list,
             library_detail,
+            lab::reference::dataset::dataset_list,
+            lab::reference::dataset::dataset_update,
+            lab::reference::dataset::dataset_audio,
+            lab::reference::dataset::dataset_export,
+            lab::reference::dataset::dataset_progress,
+            lab::reference::dataset::dataset_reveal,
             lab::lab_catalog,
             lab::lab_start,
             lab::lab_status,

@@ -36,6 +36,10 @@ pub(crate) struct Lab(Arc<Mutex<Progress>>);
 
 pub(crate) fn active(app: &tauri::AppHandle) -> bool {
     app.state::<Lab>().0.lock().unwrap().running
+        || app
+            .state::<Arc<reference::dataset::Export>>()
+            .running
+            .load(std::sync::atomic::Ordering::SeqCst)
 }
 
 #[derive(Serialize, Deserialize)]
