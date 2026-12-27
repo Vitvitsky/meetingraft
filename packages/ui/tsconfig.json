@@ -10,5 +10,5 @@
     "types": ["vite/client", "node"],
     "noUnusedLocals": true
   },
-  "include": ["src", ".storybook", "tests", "playwright.config.ts"]
+  "include": ["desktop", "src", ".storybook", "tests", "playwright.config.ts"]
 }

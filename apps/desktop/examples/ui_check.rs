@@ -1,0 +1,98 @@
+// Проверяет встроенный WebView независимо от разрешений на снимки экрана.
+use std::{sync::mpsc, thread, time::Duration};
+use tauri::{Manager, WebviewWindow};
+
+fn evaluate(window: &WebviewWindow, script: &str) -> Result<String, String> {
+    let (send, receive) = mpsc::channel();
+    window
+        .eval_with_callback(script, move |result| {
+            let _ = send.send(result);
+        })
+        .map_err(|error| error.to_string())?;
+    receive
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|error| error.to_string())
+}
+
+fn check(window: &WebviewWindow) -> Result<(), String> {
+    for _ in 0..50 {
+        if evaluate(window, "document.querySelectorAll('nav button').length").as_deref() == Ok("6")
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    let initial = evaluate(window, "document.querySelector('.mr')?.dataset.theme")?;
+    let restore = match initial.as_str() {
+        "\"system\"" => 0,
+        "\"light\"" => 1,
+        "\"dark\"" => 2,
+        _ => return Err(format!("Оболочка не загрузилась: {initial}")),
+    };
+    let result = check_screens(window);
+    evaluate(
+        window,
+        &format!("document.querySelectorAll('.appearance button')[{restore}].click();true"),
+    )?;
+    thread::sleep(Duration::from_millis(200));
+    result
+}
+
+fn check_screens(window: &WebviewWindow) -> Result<(), String> {
+    for (mode, color) in [(1, "rgb(255, 255, 255)"), (2, "rgb(17, 21, 27)")] {
+        evaluate(
+            window,
+            &format!("document.querySelectorAll('.appearance button')[{mode}].click();true"),
+        )?;
+        thread::sleep(Duration::from_millis(300));
+        for index in 0..6 {
+            evaluate(
+                window,
+                &format!("document.querySelectorAll('nav button')[{index}].click();true"),
+            )?;
+            thread::sleep(Duration::from_millis(150));
+            let report = evaluate(
+                window,
+                r#"(() => {
+              const main = document.querySelector('main');
+              return [
+                document.querySelector('main h1')?.innerText,
+                getComputedStyle(document.querySelector('.mr')).backgroundColor,
+                document.querySelector('.appearance-error')?.innerText ?? '',
+                main.scrollWidth - main.clientWidth,
+                [...document.querySelectorAll('nav button')].findIndex(x => x.ariaCurrent === 'page')
+              ]
+            })()"#,
+            )?;
+            println!("{report}");
+            if !report.contains(color)
+                || !report.ends_with(&format!(",\"\",0,{index}]"))
+                || report.starts_with("[null")
+            {
+                return Err("Проверьте тему, навигацию и ширину окна".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn main() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let window = app.get_webview_window("main").unwrap();
+            thread::spawn(move || {
+                let code = match check(&window) {
+                    Ok(()) => 0,
+                    Err(message) => {
+                        eprintln!("{message}");
+                        1
+                    }
+                };
+                handle.exit(code);
+            });
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("Не удалось проверить оболочку");
+}

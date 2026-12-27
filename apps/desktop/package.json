@@ -1,0 +1,11 @@
+{
+  "name": "@meetingraft/desktop",
+  "private": true,
+  "scripts": {
+    "build": "tauri build --debug --bundles app",
+    "start": "npm run build && open 'target/debug/bundle/macos/MeetingRaft Desktop.app'"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1"
+  }
+}

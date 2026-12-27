@@ -280,7 +280,13 @@ function Models() {
   );
 }
 
-export function Hybrid({ initial = 0 }: { initial?: number }) {
+export function Hybrid({
+  initial = 0,
+  headerTools,
+}: {
+  initial?: number;
+  headerTools?: React.ReactNode;
+}) {
   const [page, go] = useState(initial),
     [meeting, choose] = useState(0),
     [query, search] = useState("");
@@ -388,7 +394,7 @@ export function Hybrid({ initial = 0 }: { initial?: number }) {
         key={x}
         aria-current={page === i ? "page" : undefined}
         onClick={() => {
-          if (i > 0 && i !== 5) choose(0);
+          if ([1, 3, 4].includes(i)) choose(0);
           go(i);
         }}
       >
@@ -405,7 +411,7 @@ export function Hybrid({ initial = 0 }: { initial?: number }) {
         <span className="grow" />
         <ShieldCheck />
         <small>Локальный пример</small>
-        <Badge>UI Kit</Badge>
+        {headerTools ?? <Badge>UI Kit</Badge>}
       </header>
       <div className="layout">
         <nav>
