@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 const READ: &str = "Не удалось прочитать расшифровку. Обновите библиотеку.";
 const STALE: &str = "Версия изменилась. Откройте редактор заново.";
-const BUSY: &str = "Завершите запись или подготовку расшифровки.";
+const BUSY: &str = "Завершите запись, подготовку расшифровки или сравнение моделей.";
 const AUDIO: &str = "Аудио этой реплики недоступно.";
 
 #[derive(Serialize)]
@@ -112,7 +112,7 @@ fn load(db: &LibrarySnapshot, id: &str, version: u32) -> Result<Editor, String> 
     Ok(editor)
 }
 
-fn lock(root: &Path) -> Result<File, String> {
+pub(crate) fn lock(root: &Path) -> Result<File, String> {
     let file = File::options()
         .create(true)
         .truncate(false)
@@ -334,13 +334,17 @@ fn audio(db: &LibrarySnapshot, id: &str, version: u32, index: u32) -> Result<Vec
         .map_err(|_| AUDIO)?
         .filter(|c| c.sample_rate > 0 && !c.pcm.is_empty())
         .ok_or(AUDIO)?;
+    Ok(encode_pcm(clip))
+}
+
+pub(crate) fn encode_pcm(clip: storage::PcmFragment) -> Vec<u8> {
     // Частота u32 и моно PCM i16, оба little-endian. Пути из UI не принимаем.
     let mut bytes = Vec::with_capacity(4 + clip.pcm.len() * 2);
     bytes.extend(clip.sample_rate.to_le_bytes());
     for sample in clip.pcm {
         bytes.extend(sample.to_le_bytes())
     }
-    Ok(bytes)
+    bytes
 }
 #[tauri::command]
 pub(crate) async fn editor_audio(

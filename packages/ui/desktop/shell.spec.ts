@@ -539,3 +539,184 @@ test("Редактор · версия, фрагмент, текст, спике
   await page.getByLabel("К встрече").click();
   await expect(page.locator("article")).toContainText("эл эл эм");
 });
+
+test("Лаборатория · сравнение, отмена, голосование и история", async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    const models = ["base", "large-v3-turbo", "gigaam"];
+    const rows = [
+      {
+        channel: "mic",
+        start: 1100,
+        end: 5800,
+        texts: [
+          "Проверим новый релиз эл эл эм.",
+          "Проверим новый релиз LLM.",
+          "Проверим новый релиз ллм.",
+        ],
+        choice: null as number | null,
+      },
+      {
+        channel: "system",
+        start: 8000,
+        end: 11700,
+        texts: ["Да, проверим.", "Да, проверим.", "Да, проверим."],
+        choice: null as number | null,
+      },
+    ];
+    let status = {
+      running: false,
+      meeting: "one",
+      total: 6,
+      done: 1,
+      model: "base",
+      run: "",
+      error: "",
+    };
+    let polls = 0;
+    let launch = 0;
+    Object.defineProperty(window, "__TAURI__", {
+      value: {
+        window: { getCurrentWindow: () => ({ setTheme: async () => {} }) },
+        core: {
+          invoke: async (
+            command: string,
+            args: {
+              request: { models: string[]; preview: boolean };
+              index: number;
+              choice: number | null;
+              cancel: boolean;
+            },
+          ) => {
+            const result = JSON.parse(sessionStorage.getItem("lab") ?? "null");
+            switch (command) {
+              case "library_list":
+                return [
+                  {
+                    id: "one",
+                    title: "Синхронизация команды",
+                    startedAt: 1700000000000,
+                    hasAudio: true,
+                    hasFinal: true,
+                    duration: 11000,
+                    artifactCount: 0,
+                  },
+                ];
+              case "library_detail":
+                return { channels: ["mic", "system"], documents: [] };
+              case "recording_status":
+                return null;
+              case "lab_catalog":
+                return {
+                  models,
+                  history: result
+                    ? [
+                        {
+                          ...result,
+                          count: 2,
+                          chosen: result.rows.filter(
+                            (r: { choice: number | null }) => r.choice !== null,
+                          ).length,
+                        },
+                      ]
+                    : [],
+                };
+              case "lab_start":
+                if (args.request.models.length !== 3 || args.request.preview)
+                  throw "Неверные параметры";
+                launch++;
+                polls = 0;
+                status = { ...status, running: true, error: "" };
+                break;
+              case "lab_status":
+                if (args.cancel)
+                  status = {
+                    ...status,
+                    error: "Сравнение отменено",
+                    running: false,
+                  };
+                if (status.running && launch === 2 && polls++ > 0) {
+                  status = { ...status, running: false, run: "test" };
+                  sessionStorage.setItem(
+                    "lab",
+                    JSON.stringify({
+                      id: "test",
+                      meeting: "one",
+                      language: "ru",
+                      models,
+                      created: 1700000000000,
+                      elapsed: [4310, 11945, 2000],
+                      preview: false,
+                      rows,
+                    }),
+                  );
+                }
+                return status;
+              case "lab_run":
+                return result;
+              case "lab_audio": {
+                const buf = new ArrayBuffer(32004);
+                new DataView(buf).setUint32(0, 16000, true);
+                return buf;
+              }
+              case "lab_choose":
+                result.rows[args.index].choice = args.choice;
+                sessionStorage.setItem("lab", JSON.stringify(result));
+                break;
+              case "lab_delete":
+                sessionStorage.removeItem("lab");
+                break;
+              default:
+                throw "Нет команды";
+            }
+          },
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByText("Лаборатория", { exact: true }).click();
+  await page.getByLabel("Язык записи").selectOption("en");
+  await expect(page.getByRole("button", { name: /GigaAM v3/ })).toBeDisabled();
+  await page.getByLabel("Язык записи").selectOption("ru");
+  await page.getByRole("button", { name: /GigaAM v3/ }).click();
+  await page.getByLabel("Объём сравнения").selectOption("full");
+  await page.getByText("Сравнить модели").click();
+  await page.getByText("Отменить", { exact: true }).click();
+  await expect(page.getByText("Сравнение отменено")).toBeVisible();
+  await page.getByText("Сравнить модели").click();
+  await page.getByRole("button", { name: /Whisper large-v3-turbo/ }).click();
+  await expect(page.getByText("Выбрано 1 из 2")).toBeVisible();
+  await page.getByLabel("Повторять реплику").click();
+  await page.getByText("Прослушать").click();
+  await expect(page.getByText("Остановить")).toBeVisible();
+  await page.getByText("Остановить").click();
+  await page.screenshot({ path: info.outputPath("lab.png") });
+  await page.getByLabel("Следующая реплика").click();
+  await page.getByRole("button", { name: /GigaAM v3/ }).click();
+  await page.getByText("Собранный текст").click();
+  await expect(page.getByLabel("Собранный текст")).toHaveValue(
+    "00:00:01 · Микрофон\nПроверим новый релиз LLM.\n\n00:00:08 · Система\nДа, проверим.",
+  );
+  await page.reload();
+  await page.getByText("Лаборатория", { exact: true }).click();
+  await page.locator(".lab-history").click();
+  await expect(page.getByText("Выбрано 2 из 2")).toBeVisible();
+  await page.getByText("Снять выбор").click();
+  await expect(page.getByText("Выбрано 1 из 2")).toBeVisible();
+  await page.getByRole("button", { name: "Тёмная" }).click();
+  await page.setViewportSize({ width: 740, height: 540 });
+  await page.getByLabel(/Только различия/).check();
+  await expect(page.getByLabel("Следующая реплика")).toBeDisabled();
+  expect(
+    await page
+      .locator(".lab")
+      .evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBe(0);
+  await page.getByLabel("Удалить прогон").click();
+  await page.getByText("Удалить результаты").click();
+  await expect(
+    page.getByText("Для этой встречи ещё нет сравнений."),
+  ).toBeVisible();
+});

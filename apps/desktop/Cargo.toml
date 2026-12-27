@@ -7,7 +7,13 @@ publish = false
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[features]
+gigaam = ["meetingraft-bench/gigaam"]
+
 [dependencies]
+meetingraft-bench = { path = "../../rust/crates/bench", features = ["whisper"] }
+meetingraft-stt = { path = "../../rust/crates/stt", features = ["whisper"] }
+tempfile = "3"
 meetingraft-ffi = { path = "../../rust/crates/ffi", features = ["whisper"] }
 uuid = { version = "1", features = ["v4"] }
 meetingraft-model-settings = { path = "../../rust/crates/model-settings" }

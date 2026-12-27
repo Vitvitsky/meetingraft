@@ -1,0 +1,137 @@
+.library main.lab {
+  display: block;
+  overflow: auto;
+  max-width: 1160px;
+}
+.lab h2 {
+  font-size: 19px;
+  letter-spacing: -0.4px;
+}
+.lab small,
+.lab p,
+.lab-label {
+  color: var(--mut);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.lab-flex {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.lab .lab-flex select {
+  width: auto;
+  max-width: 100%;
+}
+.lab-source {
+  display: grid;
+  gap: 8px;
+  font-weight: 600;
+}
+.lab-source select {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.lab-choices {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(224px, 100%), 1fr));
+}
+.lab-choices > button:not(.mr-comparison) {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  padding: 16px;
+}
+.lab-choices > button:not(.mr-comparison) small {
+  grid-column: 2;
+}
+.lab-choices > button:not(.mr-comparison)[aria-pressed="true"] {
+  border-color: var(--ac);
+  background: var(--tint);
+}
+.lab-choices > button:not(.mr-comparison)[aria-pressed="true"] svg {
+  color: var(--ac);
+}
+.lab-choices > button:hover {
+  box-shadow: 0 0 0 1px var(--ac);
+}
+.lab .mr-comparison {
+  padding: 16px;
+  min-height: 145px;
+  line-height: 1.55;
+}
+.lab .mr-comparison time:empty {
+  display: none;
+}
+.lab-score,
+.lab-player {
+  display: grid;
+  gap: 10px;
+  padding: 14px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+}
+.lab-player {
+  display: flex;
+}
+.lab-score progress {
+  width: 100%;
+  accent-color: var(--ac);
+  height: 9px;
+}
+.lab-score span {
+  color: var(--mut);
+  font-size: 13px;
+}
+.lab-score b {
+  color: var(--ac);
+  margin-left: 5px;
+}
+.lab input[type="checkbox"] {
+  accent-color: var(--ac);
+}
+.lab .lab-history {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 18px;
+  text-align: left;
+}
+.lab-history small {
+  grid-column: 1;
+}
+.lab-history span {
+  grid-row: 1/3;
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  color: var(--ac);
+  gap: 8px;
+}
+.lab-history:hover {
+  background: var(--soft);
+}
+.lab textarea {
+  line-height: 1.6;
+  user-select: text;
+}
+@media (max-height: 800px) {
+  .hybrid main.lab > * + * {
+    margin-top: 13px;
+  }
+  .lab .mr-comparison {
+    min-height: 130px;
+  }
+}

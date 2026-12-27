@@ -1,4 +1,5 @@
 mod editor;
+mod lab;
 mod recording;
 pub use recording::stop_before_exit;
 mod models;
@@ -22,6 +23,7 @@ struct Meeting {
     editable_version: Option<u32>,
     artifact_count: u64,
     audio_deleted: bool,
+    has_audio: bool,
 }
 
 #[derive(Serialize)]
@@ -63,6 +65,12 @@ fn library_list(
                 } else {
                     None
                 },
+                has_audio: m.ended_at_ms.is_some()
+                    && m.audio_deleted_at_ms.is_none()
+                    && !snapshot
+                        .audio_channels(&m.id)
+                        .map_err(|_| READ_ERROR)?
+                        .is_empty(),
                 duration: m.duration_ms(),
                 id: m.id,
                 title: m.title,
@@ -150,9 +158,17 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
         .manage(recording::Recorder::default())
         .manage(Library::default())
         .manage(editor::Preparation::default())
+        .manage(lab::Lab::default())
         .invoke_handler(tauri::generate_handler![
             library_list,
             library_detail,
+            lab::lab_catalog,
+            lab::lab_start,
+            lab::lab_status,
+            lab::lab_run,
+            lab::lab_choose,
+            lab::lab_audio,
+            lab::lab_delete,
             editor::editor_load,
             editor::editor_save,
             editor::editor_audio,

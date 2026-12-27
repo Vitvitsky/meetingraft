@@ -159,6 +159,9 @@ pub(crate) fn recording_start(
     app: tauri::AppHandle,
     recorder: tauri::State<'_, Recorder>,
 ) -> Result<(), String> {
+    if super::lab::active(&app) {
+        return Err("Сначала завершите сравнение моделей.".into());
+    }
     if super::editor::preparing(&app) {
         return Err("Дождитесь подготовки расшифровки или отмените её в редакторе.".into());
     }
@@ -195,7 +198,7 @@ pub(crate) fn recording_dismiss(recorder: tauri::State<'_, Recorder>) {
 }
 
 pub fn stop_before_exit(app: &tauri::AppHandle) -> bool {
-    app.state::<Recorder>().stop() || super::editor::preparing(app)
+    app.state::<Recorder>().stop() || super::editor::preparing(app) || super::lab::active(app)
 }
 
 #[cfg(test)]
