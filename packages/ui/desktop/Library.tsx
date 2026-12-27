@@ -1,3 +1,4 @@
+import { Recording, RecordButton, useRecording } from "./Recording";
 import { invoke } from "./bridge";
 import { Models } from "./Models";
 import { useEffect, useState, type ReactNode } from "react";
@@ -152,11 +153,14 @@ export function Library({
   tools: ReactNode;
   showDemo: () => void;
 }) {
+  const recorder = useRecording();
+  const recording = !!recorder.report && recorder.report.status !== "idle";
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [selected, select] = useState("");
   const [query, search] = useState("");
   const [models, setModels] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const locked = dirty || recording || recorder.busy;
   const [filter, setFilter] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -218,7 +222,7 @@ export function Library({
         <strong>MeetingRaft</strong>
         <span className="grow" />
         <LockKeyhole />
-        <small>{models ? "Локально" : "Только чтение"}</small>
+        <small>{models || recording ? "Локально" : "Только чтение"}</small>
         {tools}
       </header>
       <div className="layout">
@@ -226,8 +230,8 @@ export function Library({
           {filters.map(([label, Icon, count], i) => (
             <button
               key={i}
-              disabled={dirty}
-              aria-pressed={!models && i === filter}
+              disabled={locked}
+              aria-pressed={!recording && !models && i === filter}
               onClick={() => {
                 setModels(false);
                 setFilter(i);
@@ -239,26 +243,43 @@ export function Library({
             </button>
           ))}
           <span className="grow" />
-          <button aria-pressed={models} onClick={() => setModels(true)}>
+          <button
+            disabled={recording || recorder.busy}
+            aria-pressed={models}
+            onClick={() => setModels(true)}
+          >
             <Boxes />
             Модели
           </button>
-          <button disabled={dirty} onClick={showDemo}>
+          <button disabled={locked} onClick={showDemo}>
             <PanelsTopLeft />
             Демо UI Kit
           </button>
         </nav>
-        {models ? (
+        {recording ? (
+          <Recording
+            control={recorder}
+            back={(id) => {
+              setFilter(0);
+              search("");
+              select(id);
+              reload((v) => v + 1);
+            }}
+          />
+        ) : models ? (
           <Models onDirty={setDirty} />
         ) : (
           <main>
             <div className="heading">
               <h1>Встречи</h1>
+              <span className="grow" />{" "}
+              {recorder.report && <RecordButton control={recorder} />}
               <Button onClick={() => reload((v) => v + 1)} disabled={loading}>
                 <RefreshCw />
                 Обновить
               </Button>
             </div>
+            {recorder.warning && <Feedback error message={recorder.warning} />}
             {error && (
               <Feedback
                 error

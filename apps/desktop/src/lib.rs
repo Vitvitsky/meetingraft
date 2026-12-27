@@ -1,3 +1,5 @@
+mod recording;
+pub use recording::stop_before_exit;
 mod models;
 use domain::{body_fingerprint, ArtifactKind};
 use serde::Serialize;
@@ -132,13 +134,18 @@ fn read_detail(
 
 pub fn builder() -> tauri::Builder<tauri::Wry> {
     tauri::Builder::default()
+        .manage(recording::Recorder::default())
         .manage(Library::default())
         .invoke_handler(tauri::generate_handler![
             library_list,
             library_detail,
             models::model_settings_load,
             models::model_settings_save,
-            models::local_models
+            models::local_models,
+            recording::recording_start,
+            recording::recording_status,
+            recording::recording_stop,
+            recording::recording_dismiss
         ])
 }
 
