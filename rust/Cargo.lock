@@ -1020,6 +1020,7 @@ dependencies = [
  "meetingraft-diarize",
  "meetingraft-domain",
  "meetingraft-glossary",
+ "meetingraft-model-settings",
  "meetingraft-postcall",
  "meetingraft-session",
  "meetingraft-storage",
@@ -1065,6 +1066,17 @@ name = "meetingraft-local-http"
 version = "0.1.0"
 dependencies = [
  "reqwest",
+]
+
+[[package]]
+name = "meetingraft-model-settings"
+version = "0.1.0"
+dependencies = [
+ "meetingraft-local-http",
+ "meetingraft-stt",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

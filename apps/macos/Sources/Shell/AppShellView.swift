@@ -90,6 +90,7 @@ struct AppShellView: View {
             startDemoCaptions()
         }
         .onAppear {
+            providerStore.syncDesktopModels(core: core)
             translationBridge.bind(queue: core)
             captionsViewModel.applySessionLanguage(languageStore.primary)
             captionsViewModel.applyTranslationSettings(translationStore)
@@ -107,6 +108,9 @@ struct AppShellView: View {
         // Накладка следует за состоянием записи и за настройками: их
         // можно поменять посреди сессии, и решение должно пересчитаться.
         .onChange(of: captureCoordinator.isRecording) { _, isRecording in
+            if !isRecording {
+                providerStore.syncDesktopModels(core: core)
+            }
             recordingBridge.setRecording(isRecording)
             applyPresence()
         }
@@ -115,6 +119,22 @@ struct AppShellView: View {
             // окно отдаёт ей действия, а не состояние целиком.
             recordingBridge.toggle = { toggleRecording() }
             recordingBridge.openWindow = { overlay.restoreMainWindow() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if !captureCoordinator.isRecording {
+                providerStore.syncDesktopModels(core: core)
+            }
+        }
+        .onChange(of: providerStore.batchWhisperModel) { _, model in
+            core.setPostCallWhisperModel(modelId: model.rawValue)
+        }
+        .alert("Model", isPresented: Binding(
+            get: { !providerStore.desktopModelError.isEmpty },
+            set: { if !$0 { providerStore.desktopModelError = "" } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(providerStore.desktopModelError)
         }
         // Запись больше не привязана к экрану субтитров, поэтому выход из
         // приложения — последний момент, когда её можно закрыть штатно.

@@ -1,0 +1,101 @@
+.library main.models {
+  display: block;
+  overflow: auto;
+  padding-bottom: 0;
+}
+.models fieldset {
+  border: 0;
+  min-width: 0;
+  padding: 0;
+  margin-inline: 0;
+  display: grid;
+  gap: 18px;
+}
+.model-box {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+.model-box > :is(label, div) {
+  display: flex;
+  align-items: center;
+  padding: 17px 18px;
+  gap: 14px;
+}
+.model-box > * + * {
+  border-top: 1px solid var(--line);
+}
+.model-box > * > svg.lucide {
+  color: var(--ac);
+  background: var(--tint);
+  padding: 8px;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  flex: none;
+}
+.model-box span {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+.model-box b {
+  margin-left: 10px;
+  font-size: 12px;
+  color: var(--green);
+}
+.model-box small,
+.models p,
+.model-actions span {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--mut);
+  line-height: 1.55;
+}
+.model-box small {
+  display: block;
+  margin-top: 3px;
+}
+.models :is(input, select) {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 9px 10px;
+  min-width: 0;
+  width: 100%;
+  font-size: 14px;
+}
+.model-box label > select {
+  width: 39%;
+}
+.model-actions {
+  position: sticky;
+  bottom: 0;
+  padding: 14px 0;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+.model-actions span {
+  flex: 1;
+}
+.model-actions .heading {
+  flex-wrap: nowrap;
+}
+.model-actions .mr-feedback {
+  margin-bottom: 10px;
+}
+.models .mr-dialog {
+  max-height: 92vh;
+  overflow: auto;
+}
+.model-form,
+.model-form label {
+  display: grid;
+  gap: 8px;
+}
+.model-form {
+  gap: 14px;
+}
+.model-form label {
+  font-size: 13px;
+}

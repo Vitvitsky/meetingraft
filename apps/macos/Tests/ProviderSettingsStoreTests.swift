@@ -3,6 +3,37 @@ import XCTest
 
 @MainActor
 final class ProviderSettingsStoreTests: XCTestCase {
+    func testDesktopAssignmentsReachRecordingCore() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: root.lastPathComponent))
+        defer { defaults.removePersistentDomain(forName: root.lastPathComponent) }
+        let store = ProviderSettingsStore(defaults: defaults)
+        let core = MeetingCore.withDataRoot(dataRoot: root.path)
+        let file = root.appendingPathComponent("model-profiles-v1.json")
+        store.syncDesktopModels(core: core)
+        XCTAssertEqual(store.llmEngine, .builtinTemplates)
+        let data = """
+        {"live":"base","batch":"large-v3-turbo","post":"local","profiles":[
+          {"id":"local","name":"Local","model":"test-model","url":"http://127.0.0.1:1234","provider":"lmstudio"}
+        ]}
+        """
+        try Data(data.utf8).write(to: file)
+        store.syncDesktopModels(core: core)
+        XCTAssertEqual(core.preferredWhisperModel(), "base")
+        XCTAssertEqual(core.postCallRecognizer(), "whisper")
+        XCTAssertEqual(store.batchWhisperModel, .largeV3Turbo)
+        XCTAssertEqual(ProviderSettingsStore(defaults: defaults).postCallRecognizer, .auto)
+        XCTAssertEqual(store.llmEngine, .openaiCompat)
+        XCTAssertEqual(store.llmModelId, "test-model")
+        XCTAssertEqual(store.llmBaseUrl, "http://127.0.0.1:1234")
+        try Data("invalid".utf8).write(to: file)
+        store.syncDesktopModels(core: core)
+        XCTAssertFalse(store.desktopModelError.isEmpty)
+        XCTAssertEqual(store.llmModelId, "test-model")
+    }
+
     func testDefaultsAreLocalFinalAndBuiltinTemplates() {
         let store = ProviderSettingsStore()
         XCTAssertEqual(store.postCallStt, .localFinal)

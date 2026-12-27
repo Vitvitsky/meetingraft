@@ -146,3 +146,85 @@ test("Ошибка чтения не подменяется вымышленны
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.locator(".mr-meeting")).toHaveCount(0);
 });
+
+test("Независимые назначения и несколько локальных моделей", async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "__TAURI__", {
+      value: {
+        window: { getCurrentWindow: () => ({ setTheme: async () => {} }) },
+        core: {
+          invoke: async (command: string, args?: { settings: unknown }) => {
+            if (command === "library_list") return [];
+            if (command === "local_models") {
+              sessionStorage.setItem("query", "1");
+              return ["alpha", "beta"];
+            }
+            if (command === "model_settings_save")
+              sessionStorage.setItem("config", JSON.stringify(args?.settings));
+            const saved = sessionStorage.getItem("config");
+            return {
+              settings: saved
+                ? JSON.parse(saved)
+                : { live: "auto", batch: "auto", post: null, profiles: [] },
+              persisted: !!saved,
+              inventory: {
+                automatic: "ggml-large-v3-turbo.bin",
+                whisper: ["base", "large-v3-turbo"],
+                gigaam: true,
+              },
+            };
+          },
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  const models = page.getByRole("button", { name: "Модели", exact: true });
+  await models.click();
+  const live = page.getByLabel("Живые субтитры");
+  const batch = page.getByLabel("Финальная расшифровка");
+  const post = page.getByLabel("Постобработка");
+  await live.selectOption("base");
+  await batch.selectOption("large-v3-turbo");
+  for (const name of ["alpha", "beta"]) {
+    await page.getByText("Добавить модель", { exact: true }).click();
+    await page.getByLabel("Название профиля").fill(name);
+    if (name === "alpha") {
+      expect(
+        await page.evaluate(() => sessionStorage.getItem("query")),
+      ).toBeNull();
+      await page.getByText("Получить список моделей").click();
+      await page.getByLabel("На сервере").selectOption(name);
+    } else await page.getByLabel("ID модели").fill(name);
+    await page.getByText("Добавить профиль").click();
+  }
+  await post.selectOption({ label: "beta" });
+  await expect(page.getByLabel("Удалить beta")).toBeDisabled();
+  await page.getByText("Сохранить", { exact: true }).click();
+  await expect(page.getByText(/Сохранено\./)).toBeVisible();
+  await page.reload();
+  await models.click();
+  await expect(live).toHaveValue("base");
+  await expect(batch).toHaveValue("large-v3-turbo");
+  await expect(post.locator("option:checked")).toHaveText("beta");
+  await page.getByRole("button", { name: "Тёмная" }).click();
+  await expect(page.locator(".model-box svg").first()).toHaveCSS(
+    "width",
+    "36px",
+  );
+  await page.evaluate(() =>
+    Promise.all(document.getAnimations().map((a) => a.finished)),
+  );
+  await page.screenshot({ path: info.outputPath("models.png") });
+  await page.setViewportSize({ width: 740, height: 540 });
+  await page.getByLabel("Удалить alpha").click();
+  await page.getByText("Отменить", { exact: true }).click();
+  await expect(page.getByLabel("Удалить alpha")).toBeVisible();
+  expect(
+    await page
+      .locator("main")
+      .evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBe(0);
+});

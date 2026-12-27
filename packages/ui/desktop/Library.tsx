@@ -1,6 +1,9 @@
+import { invoke } from "./bridge";
+import { Models } from "./Models";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   AudioLines,
+  Boxes,
   LockKeyhole,
   RefreshCw,
   FileText,
@@ -23,12 +26,6 @@ interface Meeting {
 interface Detail {
   channels: string[];
   documents: { title: string; body: string; stale: boolean }[];
-}
-
-async function invoke<T>(command: string, args?: Record<string, string>) {
-  if (!window.__TAURI__)
-    throw "Для просмотра библиотеки откройте MeetingRaft Desktop.";
-  return window.__TAURI__.core.invoke<T>(command, args);
 }
 
 const day = new Intl.DateTimeFormat("ru-RU", {
@@ -158,6 +155,8 @@ export function Library({
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [selected, select] = useState("");
   const [query, search] = useState("");
+  const [models, setModels] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const [filter, setFilter] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -219,16 +218,20 @@ export function Library({
         <strong>MeetingRaft</strong>
         <span className="grow" />
         <LockKeyhole />
-        <small>Только чтение</small>
+        <small>{models ? "Локально" : "Только чтение"}</small>
         {tools}
       </header>
       <div className="layout">
-        <nav aria-label="Фильтры библиотеки">
+        <nav aria-label="Библиотека и настройки">
           {filters.map(([label, Icon, count], i) => (
             <button
               key={i}
-              aria-pressed={i === filter}
-              onClick={() => setFilter(i)}
+              disabled={dirty}
+              aria-pressed={!models && i === filter}
+              onClick={() => {
+                setModels(false);
+                setFilter(i);
+              }}
             >
               <Icon />
               {label}
@@ -236,82 +239,90 @@ export function Library({
             </button>
           ))}
           <span className="grow" />
-          <button onClick={showDemo}>
+          <button aria-pressed={models} onClick={() => setModels(true)}>
+            <Boxes />
+            Модели
+          </button>
+          <button disabled={dirty} onClick={showDemo}>
             <PanelsTopLeft />
             Демо UI Kit
           </button>
         </nav>
-        <main>
-          <div className="heading">
-            <h1>Встречи</h1>
-            <Button onClick={() => reload((v) => v + 1)} disabled={loading}>
-              <RefreshCw />
-              Обновить
-            </Button>
-          </div>
-          {error && (
-            <Feedback
-              error
-              message={
-                error + (meetings.length ? " Показан предыдущий список." : "")
-              }
-            />
-          )}
-          {loading ? (
-            <Feedback message="Читаем локальную библиотеку…" />
-          ) : meetings.length === 0 ? (
-            !error && <Feedback message="Пока нет сохранённых встреч" />
-          ) : (
-            <div className="library-columns">
-              <section className="library-index">
-                <SearchField
-                  label="Название, дата или время"
-                  value={query}
-                  onChange={(e) => search(e.target.value)}
-                />
-                <div className="library-rows" key={filter + query}>
-                  {[...groups].map(([date, items]) => (
-                    <section key={date}>
-                      <h4>{date}</h4>
-                      {items.map((m) => (
-                        <MeetingRow
-                          key={m.id}
-                          selected={chosen?.id === m.id}
-                          name={title(m)}
-                          meta={
-                            time.format(m.startedAt) +
-                            "　·　" +
-                            duration(m.duration)
-                          }
-                          icon={
-                            m.artifactCount
-                              ? NotebookPen
-                              : m.hasFinal
-                                ? FileText
-                                : AudioLines
-                          }
-                          tone={
-                            m.artifactCount
-                              ? "green"
-                              : m.hasFinal
-                                ? "blue"
-                                : "purple"
-                          }
-                          onSelect={() => select(m.id)}
-                        />
-                      ))}
-                    </section>
-                  ))}
-                </div>
-              </section>
-              {chosen ? (
-                <Details key={chosen.id} meeting={chosen} />
-              ) : (
-                <Feedback message="Нет совпадений" />
-              )}
+        {models ? (
+          <Models onDirty={setDirty} />
+        ) : (
+          <main>
+            <div className="heading">
+              <h1>Встречи</h1>
+              <Button onClick={() => reload((v) => v + 1)} disabled={loading}>
+                <RefreshCw />
+                Обновить
+              </Button>
             </div>
-          )}
-        </main>
+            {error && (
+              <Feedback
+                error
+                message={
+                  error + (meetings.length ? " Показан предыдущий список." : "")
+                }
+              />
+            )}
+            {loading ? (
+              <Feedback message="Читаем локальную библиотеку…" />
+            ) : meetings.length === 0 ? (
+              !error && <Feedback message="Пока нет сохранённых встреч" />
+            ) : (
+              <div className="library-columns">
+                <section className="library-index">
+                  <SearchField
+                    label="Название, дата или время"
+                    value={query}
+                    onChange={(e) => search(e.target.value)}
+                  />
+                  <div className="library-rows" key={filter + query}>
+                    {[...groups].map(([date, items]) => (
+                      <section key={date}>
+                        <h4>{date}</h4>
+                        {items.map((m) => (
+                          <MeetingRow
+                            key={m.id}
+                            selected={chosen?.id === m.id}
+                            name={title(m)}
+                            meta={
+                              time.format(m.startedAt) +
+                              "　·　" +
+                              duration(m.duration)
+                            }
+                            icon={
+                              m.artifactCount
+                                ? NotebookPen
+                                : m.hasFinal
+                                  ? FileText
+                                  : AudioLines
+                            }
+                            tone={
+                              m.artifactCount
+                                ? "green"
+                                : m.hasFinal
+                                  ? "blue"
+                                  : "purple"
+                            }
+                            onSelect={() => select(m.id)}
+                          />
+                        ))}
+                      </section>
+                    ))}
+                  </div>
+                </section>
+                {chosen ? (
+                  <Details key={chosen.id} meeting={chosen} />
+                ) : (
+                  <Feedback message="Нет совпадений" />
+                )}
+              </div>
+            )}
+          </main>
+        )}
       </div>
     </div>
   );

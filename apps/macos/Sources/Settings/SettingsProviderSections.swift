@@ -30,9 +30,14 @@ struct SttSettingsSection: View {
                 title: String(localized: "Post-call model"),
                 caption: String(localized: "Rebuild uses an installed Whisper model. No automatic download.")
             ) {
-                Text(WhisperModelId.auto.displayName)
-                    .font(Theme.Text.body)
-                    .foregroundStyle(Theme.textSecondary)
+                Picker("", selection: Bindable(providerStore).batchWhisperModel) {
+                    ForEach(providerStore.sttModelIds) { modelId in
+                        Text(modelId.displayName).tag(modelId)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 200)
+                .disabled(providerStore.postCallRecognizer == .gigaam)
             }
 
             postCallRecognizerRow
