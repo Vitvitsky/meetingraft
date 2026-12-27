@@ -94,6 +94,18 @@ fn check(window: &WebviewWindow) -> Result<(), String> {
                 return Err("Не удалось открыть список моделей Лаборатории".into());
             }
             println!("Лаборатория открыта, модели доступны");
+            evaluate(window, "document.querySelector('.lab-browse').click();true")?;
+            let ready = "!!document.querySelector('.dataset .dataset-bar')";
+            for _ in 0..50 {
+                if evaluate(window, ready)? == "true" {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+            if evaluate(window, ready)? != "true" {
+                return Err("Не удалось загрузить выборку".into());
+            }
+            println!("Выборка загружена без экспорта");
         }
         evaluate(
             window,
