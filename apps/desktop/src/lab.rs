@@ -1,3 +1,4 @@
+pub(crate) mod reference;
 use domain::{AudioChannel, LanguagePolicy, SpeechLanguage};
 use meetingraft_bench::segmentation::{from_speech_padded, samples, Piece};
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,8 @@ struct Row {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Run {
+    #[serde(default)]
+    block_reader: bool,
     id: String,
     meeting: String,
     created: u64,
@@ -69,6 +72,7 @@ struct Summary {
 }
 #[derive(Serialize)]
 pub(crate) struct Catalog {
+    references: Vec<reference::Reference>,
     invalid: usize,
     models: Vec<String>,
     history: Vec<Summary>,
@@ -171,6 +175,7 @@ fn catalog(root: &Path, id: &str) -> Result<Catalog, String> {
     }
     history.sort_by_key(|r| std::cmp::Reverse(r.created));
     Ok(Catalog {
+        references: reference::load(root, id)?,
         invalid,
         models: models(root),
         history,
@@ -217,15 +222,24 @@ fn clips(db: &LibrarySnapshot, id: &str, lab: &Lab, preview: bool) -> Result<Vec
         } else {
             end
         };
+        // Плеер отдаёт до 30 секунд за запрос. Сначала соединяем блоки,
+        // чтобы не вносить искусственную границу реплики каждые 30 секунд.
+        let mut cursor = offset;
+        let mut pcm = Vec::new();
         loop {
-            lab.check()?;
-            let clip = db
-                .audio_range(id, channel, offset, until)
-                .map_err(|_| AUDIO)?;
-            if clip.sample_rate != RATE || clip.pcm.is_empty() {
-                return Err(AUDIO.into());
+            while cursor < until {
+                lab.check()?;
+                let next = until.min(cursor.saturating_add(30000));
+                let clip = db
+                    .audio_range(id, channel, cursor, next)
+                    .map_err(|_| AUDIO)?;
+                if clip.sample_rate != RATE || clip.pcm.is_empty() {
+                    return Err(AUDIO.into());
+                }
+                pcm.extend(clip.pcm);
+                cursor = next;
             }
-            let parts = pieces(&clip.pcm);
+            let parts = pieces(&pcm);
             if until < end && parts.len() < 6 {
                 until = end.min(until.saturating_add(until - offset));
                 continue;
@@ -235,7 +249,7 @@ fn clips(db: &LibrarySnapshot, id: &str, lab: &Lab, preview: bool) -> Result<Vec
                     channel,
                     start: offset + p.start_ms,
                     end: offset + p.end_ms,
-                    pcm: samples(&clip.pcm, RATE, &p).to_vec(),
+                    pcm: samples(&pcm, RATE, &p).to_vec(),
                 });
             }
             break;
@@ -359,6 +373,7 @@ impl Lab {
         }
         self.check()?;
         let run = Run {
+            block_reader: true,
             id: Uuid::new_v4().to_string(),
             meeting: id,
             created: SystemTime::now()
@@ -422,11 +437,6 @@ pub(crate) fn lab_status(state: tauri::State<'_, Lab>, cancel: bool) -> Progress
     }
     p.clone()
 }
-#[tauri::command]
-pub(crate) fn lab_run(app: tauri::AppHandle, id: String, run: String) -> Result<Run, String> {
-    read(&super::models::root(&app)?, &id, &run)
-}
-
 fn choose(
     root: &Path,
     id: &str,
@@ -536,11 +546,33 @@ mod tests {
     }
 
     #[test]
+    fn speech_after_player_limit_is_scored_and_not_split() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut db = AudioManifestStore::open(tmp.path()).unwrap();
+        db.begin_session("demo", 100, "Тест").unwrap();
+        for second in 0..66 {
+            let value = if matches!(second, 29 | 30 | 63) { 1 } else { 0 };
+            db.append_chunk(AudioChannel::Mic, &vec![value; 32000], RATE, second * 1000)
+                .unwrap();
+        }
+        db.end_session(66100).unwrap();
+        drop(db);
+        let db = LibrarySnapshot::open(tmp.path()).unwrap();
+        for preview in [false, true] {
+            let parts = clips(&db, "demo", &Lab::default(), preview).unwrap();
+            assert_eq!(parts.len(), 2);
+            assert_eq!((parts[0].start, parts[0].end), (28650, 31350));
+            assert_eq!(parts[1].start, 62650);
+        }
+    }
+
+    #[test]
     fn choices_are_local_and_reversible() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         fs::create_dir_all(root.join("sessions/a")).unwrap();
         let run = Run {
+            block_reader: true,
             id: Uuid::new_v4().to_string(),
             meeting: "a".into(),
             created: 5,
@@ -622,6 +654,7 @@ mod tests {
                 );
             }
         }
+        reference::check_fixture(&root, &run);
         choose(&root, "demo", &key, 0, Some(1)).unwrap();
         assert_eq!(read(&root, "demo", &key).unwrap().rows[0].choice, Some(1));
         assert!(before == fs::read(root.join("meetingraft.sqlite3")).unwrap());
