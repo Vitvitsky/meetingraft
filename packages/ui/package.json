@@ -8,6 +8,8 @@
     "./styles.css": "./src/styles.css"
   },
   "scripts": {
+    "desktop:build": "tsc --noEmit && vite build --config desktop/vite.config.ts",
+    "desktop:test": "npm run desktop:build && playwright test -c desktop/playwright.config.ts",
     "storybook": "storybook dev --host 127.0.0.1 --port 6006 --disable-telemetry",
     "build": "tsc --noEmit && storybook build --disable-telemetry",
     "test": "playwright test"

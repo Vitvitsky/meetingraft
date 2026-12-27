@@ -1,0 +1,40 @@
+{
+  "productName": "MeetingRaft Desktop",
+  "version": "0.1.0",
+  "identifier": "dev.meetingraft.desktop.preview",
+  "build": {
+    "frontendDist": "dist",
+    "beforeBuildCommand": "npm --prefix ../../packages/ui run desktop:build"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "MeetingRaft Desktop · Предпросмотр",
+        "width": 1240,
+        "height": 780,
+        "minWidth": 740,
+        "minHeight": 540,
+        "center": true,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "capabilities": [
+        {
+          "identifier": "appearance",
+          "windows": ["main"],
+          "permissions": ["core:window:allow-set-theme"]
+        }
+      ],
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
+    "targets": "all",
+    "macOS": { "minimumSystemVersion": "15.0", "signingIdentity": "-" }
+  }
+}

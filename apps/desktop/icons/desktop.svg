@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="ocean" x1="0" x2="0.35" y1="0" y2="1">
+      <stop stop-color="#479eff"/>
+      <stop offset="1" stop-color="#0856c5"/>
+    </linearGradient>
+  </defs>
+  <rect x="76" y="76" width="872" height="872" rx="208" fill="url(#ocean)"/>
+  <path d="M248 453v118M380 346v332M512 246v532M644 382v260M776 458v108" stroke="#fff" stroke-width="76" stroke-linecap="round"/>
+</svg>
