@@ -5,10 +5,14 @@ import { Theme, type ThemeMode } from "../src";
 import { Hybrid } from "../src/Hybrid";
 import "../src/styles.css";
 import "./shell.css";
+import { Library } from "./Library";
 
 declare global {
   interface Window {
     __TAURI__?: {
+      core: {
+        invoke<T>(command: string, args?: Record<string, string>): Promise<T>;
+      };
       window: {
         getCurrentWindow(): {
           setTheme(value: "light" | "dark" | null): Promise<void>;
@@ -35,6 +39,7 @@ function savedMode(): ThemeMode {
 }
 
 function Desktop() {
+  const [demo, setDemo] = useState(false);
   const [mode, setMode] = useState<ThemeMode>(savedMode);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -105,7 +110,20 @@ function Desktop() {
   );
   return (
     <Theme mode={mode}>
-      <Hybrid headerTools={tools} />
+      {demo ? (
+        <Hybrid
+          headerTools={
+            <>
+              <button className="library-link" onClick={() => setDemo(false)}>
+                К библиотеке
+              </button>
+              {tools}
+            </>
+          }
+        />
+      ) : (
+        <Library tools={tools} showDemo={() => setDemo(true)} />
+      )}
       {error && (
         <div className="appearance-error" role="alert">
           {error}

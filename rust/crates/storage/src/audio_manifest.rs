@@ -4703,3 +4703,6 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(&legacy_root);
     }
 }
+
+mod library;
+pub use library::{LibraryError, LibrarySnapshot};

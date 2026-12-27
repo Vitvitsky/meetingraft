@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    tauri::Builder::default()
+    meetingraft_desktop::builder()
         .run(tauri::generate_context!())
         .expect("Не удалось запустить MeetingRaft Desktop");
 }

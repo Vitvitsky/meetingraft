@@ -8,6 +8,9 @@ publish = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+meetingraft-storage = { path = "../../rust/crates/storage" }
+meetingraft-domain = { path = "../../rust/crates/domain" }
+serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", features = ["custom-protocol"] }
 
 [profile.dev]

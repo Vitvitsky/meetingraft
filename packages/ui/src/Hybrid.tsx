@@ -123,7 +123,7 @@ const wave = (channel: number) =>
       : 0.025,
   );
 const peaks = [wave(0), wave(1)];
-function Cover({ children }: { children?: React.ReactNode }) {
+export function Cover({ children }: { children?: React.ReactNode }) {
   return (
     <div className="cover">
       <svg aria-hidden viewBox="0 0 640 160" preserveAspectRatio="none">
