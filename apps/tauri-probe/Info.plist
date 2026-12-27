@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>dev.meetingraft.captureprobe</string>
+  <key>CFBundleExecutable</key><string>meetingraft-probe</string>
+  <key>CFBundleName</key><string>MeetingRaft Probe</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>NSMicrophoneUsageDescription</key><string>Проверка микрофона в течение 12 секунд. Запись удаляется после теста.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>Проверка системного канала в течение 12 секунд. Запись удаляется после теста.</string>
+</dict>
+</plist>

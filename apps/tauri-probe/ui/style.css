@@ -1,0 +1,8 @@
+:root {color-scheme: light dark; font: 16px system-ui; color: light-dark(#17202e,#f2f6fc); background: light-dark(#fff,#11151b)}
+main {margin: 32px}
+h1 {font-size: 26px; letter-spacing:-.6px}
+label {display: grid; grid-template-columns: 130px 1fr; align-items:center; margin:16px 0}
+progress {width:100%; accent-color:#0967d7}
+#system {accent-color:#9663d2}
+p {border-radius:12px; background:light-dark(#f4f7fc,#191f28); padding:16px; height:62px; overflow:auto}
+small, output {color:light-dark(#576982,#a7b6cb)}
