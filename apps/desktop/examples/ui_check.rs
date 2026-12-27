@@ -16,12 +16,44 @@ fn evaluate(window: &WebviewWindow, script: &str) -> Result<String, String> {
 
 fn check(window: &WebviewWindow) -> Result<(), String> {
     for _ in 0..50 {
-        if evaluate(window, "document.querySelectorAll('nav button').length").as_deref() == Ok("6")
+        if evaluate(
+            window,
+            "document.querySelectorAll('.library nav button').length",
+        )
+        .as_deref()
+            == Ok("4")
         {
             break;
         }
         thread::sleep(Duration::from_millis(100));
     }
+    if std::env::var_os("MEETINGRAFT_CHECK_LIBRARY").is_some() {
+        let mut ready = false;
+        for _ in 0..50 {
+            if evaluate(
+                window,
+                "!!document.querySelector('.library-detail[data-ready=true]')",
+            )? == "true"
+            {
+                ready = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        let count = evaluate(
+            window,
+            "document.querySelectorAll('.library-rows button').length",
+        )?;
+        println!("Встреч в окне: {count}");
+        if !ready || count == "0" {
+            return Err("Не удалось открыть библиотеку".into());
+        }
+    }
+    evaluate(
+        window,
+        "document.querySelector('.library nav button:last-child').click();true",
+    )?;
+    thread::sleep(Duration::from_millis(300));
     let initial = evaluate(window, "document.querySelector('.mr')?.dataset.theme")?;
     let restore = match initial.as_str() {
         "\"system\"" => 0,
@@ -77,7 +109,12 @@ fn check_screens(window: &WebviewWindow) -> Result<(), String> {
 }
 
 fn main() {
-    tauri::Builder::default()
+    let builder = if std::env::var_os("MEETINGRAFT_CHECK_LIBRARY").is_some() {
+        meetingraft_desktop::builder()
+    } else {
+        tauri::Builder::default()
+    };
+    builder
         .setup(|app| {
             let handle = app.handle().clone();
             let window = app.get_webview_window("main").unwrap();

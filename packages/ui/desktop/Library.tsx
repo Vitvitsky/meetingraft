@@ -1,0 +1,318 @@
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  AudioLines,
+  LockKeyhole,
+  RefreshCw,
+  FileText,
+  NotebookPen,
+  PanelsTopLeft,
+} from "lucide-react";
+import { Badge, Button, MeetingRow, SearchField, Feedback } from "../src";
+import { Cover } from "../src/Hybrid";
+import "./library.css";
+
+interface Meeting {
+  id: string;
+  title: string;
+  startedAt: number;
+  duration: number | null;
+  hasFinal: boolean;
+  artifactCount: number;
+  audioDeleted: boolean;
+}
+interface Detail {
+  channels: string[];
+  documents: { title: string; body: string; stale: boolean }[];
+}
+
+async function invoke<T>(command: string, args?: Record<string, string>) {
+  if (!window.__TAURI__)
+    throw "Для просмотра библиотеки откройте MeetingRaft Desktop.";
+  return window.__TAURI__.core.invoke<T>(command, args);
+}
+
+const day = new Intl.DateTimeFormat("ru-RU", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+});
+const time = new Intl.DateTimeFormat("ru-RU", {
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const title = (m: Meeting) =>
+  m.title.trim() || "Встреча в " + time.format(m.startedAt);
+function duration(ms: number | null) {
+  if (ms === null) return "Без времени окончания";
+  const seconds = Math.floor(ms / 1000);
+  return [
+    Math.floor(seconds / 3600),
+    Math.floor(seconds / 60) % 60,
+    seconds % 60,
+  ]
+    .slice(seconds >= 3600 ? 0 : 1)
+    .map((n) => String(n).padStart(2, "0"))
+    .join(":");
+}
+function Details({ meeting: m }: { meeting: Meeting }) {
+  const [detail, setDetail] = useState<Detail>();
+  const [error, setError] = useState(false);
+  const [index, select] = useState(0);
+  useEffect(() => {
+    let current = true;
+    invoke<Detail>("library_detail", { id: m.id })
+      .then((result) => {
+        if (!current) return;
+        setDetail(result);
+        const first = result.documents.findIndex((d) => d.body.trim());
+        select(Math.max(0, first));
+      })
+      .catch(() => {
+        if (current) setError(true);
+      });
+    return () => {
+      current = false;
+    };
+  }, [m.id]);
+  const doc = detail?.documents[index];
+  return (
+    <section
+      className="library-detail"
+      data-ready={!!detail}
+      aria-label="Выбранная встреча"
+    >
+      <Cover>
+        <b>
+          {day.format(m.startedAt)}　·　{time.format(m.startedAt)}
+        </b>
+      </Cover>
+      <h2>{title(m)}</h2>
+      <div className="flex items-center flex-wrap gap-2">
+        <time>{duration(m.duration)}</time>
+        {m.audioDeleted ? (
+          <Badge>Запись удалена</Badge>
+        ) : (
+          detail &&
+          (detail.channels.length ? (
+            detail.channels.map((ch) => (
+              <Badge key={ch}>
+                {ch === "mic"
+                  ? "Микрофон"
+                  : ch === "system"
+                    ? "Система"
+                    : "Другой канал"}
+              </Badge>
+            ))
+          ) : (
+            <Badge>Нет аудиодорожек</Badge>
+          ))
+        )}
+      </div>
+      {error ? (
+        <Feedback
+          error
+          message="Не удалось загрузить встречу. Обновите список."
+        />
+      ) : !detail ? (
+        <Feedback message="Загрузка встречи…" />
+      ) : !doc ? (
+        <Feedback message="Нет сохранённого текста" />
+      ) : (
+        <>
+          <select
+            aria-label="Материал встречи"
+            value={index}
+            onChange={(e) => select(Number(e.target.value))}
+          >
+            {detail.documents.map((d, i) => (
+              <option key={i} value={i}>
+                {d.title}
+                {d.body.trim() ? "" : " · пусто"}
+                {d.stale ? " · устарело" : ""}
+              </option>
+            ))}
+          </select>
+          {doc.stale && (
+            <Feedback message="Материал создан по предыдущему тексту расшифровки." />
+          )}
+          {doc.body.trim() ? (
+            <article className="library-body" key={index} tabIndex={0}>
+              {doc.body}
+            </article>
+          ) : (
+            <Feedback message="В этой версии нет текста" />
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+export function Library({
+  tools,
+  showDemo,
+}: {
+  tools: ReactNode;
+  showDemo: () => void;
+}) {
+  const [meetings, setMeetings] = useState<Meeting[]>([]);
+  const [selected, select] = useState("");
+  const [query, search] = useState("");
+  const [filter, setFilter] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [refresh, reload] = useState(0);
+  useEffect(() => {
+    let current = true;
+    setLoading(true);
+    invoke<Meeting[]>("library_list")
+      .then((list) => {
+        if (!current) return;
+        setMeetings(list);
+        setError("");
+      })
+      .catch((e) => {
+        if (current)
+          setError(typeof e === "string" ? e : "Не удалось открыть библиотеку");
+      })
+      .finally(() => {
+        if (current) setLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [refresh]);
+  const match = query.toLocaleLowerCase().trim();
+  const visible = meetings.filter(
+    (m) =>
+      (filter === 0 || (filter === 1 ? m.hasFinal : m.artifactCount > 0)) &&
+      (
+        title(m) +
+        " " +
+        day.format(m.startedAt) +
+        " " +
+        time.format(m.startedAt)
+      )
+        .toLocaleLowerCase()
+        .includes(match),
+  );
+  const chosen = visible.find((m) => m.id === selected) ?? visible[0];
+  const groups = new Map<string, Meeting[]>();
+  for (const m of visible) {
+    const date = day.format(m.startedAt);
+    if (!groups.has(date)) groups.set(date, []);
+    groups.get(date)!.push(m);
+  }
+  const filters = [
+    ["Все встречи", AudioLines, meetings.length],
+    ["С финалом", FileText, meetings.filter((m) => m.hasFinal).length],
+    [
+      "С материалами",
+      NotebookPen,
+      meetings.filter((m) => m.artifactCount > 0).length,
+    ],
+  ] as const;
+  return (
+    <div className="hybrid library" lang="ru">
+      <header>
+        <AudioLines />
+        <strong>MeetingRaft</strong>
+        <span className="grow" />
+        <LockKeyhole />
+        <small>Только чтение</small>
+        {tools}
+      </header>
+      <div className="layout">
+        <nav aria-label="Фильтры библиотеки">
+          {filters.map(([label, Icon, count], i) => (
+            <button
+              key={i}
+              aria-pressed={i === filter}
+              onClick={() => setFilter(i)}
+            >
+              <Icon />
+              {label}
+              <time>{count}</time>
+            </button>
+          ))}
+          <span className="grow" />
+          <button onClick={showDemo}>
+            <PanelsTopLeft />
+            Демо UI Kit
+          </button>
+        </nav>
+        <main>
+          <div className="heading">
+            <h1>Встречи</h1>
+            <Button onClick={() => reload((v) => v + 1)} disabled={loading}>
+              <RefreshCw />
+              Обновить
+            </Button>
+          </div>
+          {error && (
+            <Feedback
+              error
+              message={
+                error + (meetings.length ? " Показан предыдущий список." : "")
+              }
+            />
+          )}
+          {loading ? (
+            <Feedback message="Читаем локальную библиотеку…" />
+          ) : meetings.length === 0 ? (
+            !error && <Feedback message="Пока нет сохранённых встреч" />
+          ) : (
+            <div className="library-columns">
+              <section className="library-index">
+                <SearchField
+                  label="Название, дата или время"
+                  value={query}
+                  onChange={(e) => search(e.target.value)}
+                />
+                <div className="library-rows" key={filter + query}>
+                  {[...groups].map(([date, items]) => (
+                    <section key={date}>
+                      <h4>{date}</h4>
+                      {items.map((m) => (
+                        <MeetingRow
+                          key={m.id}
+                          selected={chosen?.id === m.id}
+                          name={title(m)}
+                          meta={
+                            time.format(m.startedAt) +
+                            "　·　" +
+                            duration(m.duration)
+                          }
+                          icon={
+                            m.artifactCount
+                              ? NotebookPen
+                              : m.hasFinal
+                                ? FileText
+                                : AudioLines
+                          }
+                          tone={
+                            m.artifactCount
+                              ? "green"
+                              : m.hasFinal
+                                ? "blue"
+                                : "purple"
+                          }
+                          onSelect={() => select(m.id)}
+                        />
+                      ))}
+                    </section>
+                  ))}
+                </div>
+              </section>
+              {chosen ? (
+                <Details key={chosen.id} meeting={chosen} />
+              ) : (
+                <Feedback message="Нет совпадений" />
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
