@@ -1,0 +1,378 @@
+use crate::models::root;
+use domain::{body_fingerprint, Artifact, ArtifactKind};
+use model_settings::Settings;
+use postcall::{document_prompts, LlmClient, LlmError, OllamaNativeClient, OpenAiCompatLlmClient};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use storage::AudioManifestStore;
+use uuid::Uuid;
+
+const FILE: &str = "meeting-templates-v1.json";
+const READ: &str = "Не удалось прочитать шаблоны";
+const WRITE: &str = "Не удалось сохранить шаблоны";
+const CHANGED: &str = "Расшифровка изменилась. Обновите встречу и создайте документ заново.";
+const MODEL: &str = "Добавьте локальную модель в разделе «Модели».";
+const DB: &str = "Не удалось открыть расшифровку";
+static TEMPLATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Template {
+    id: String,
+    name: String,
+    letter: bool,
+    instructions: String,
+}
+
+fn builtin() -> Vec<Template> {
+    [
+        ("brief","Обычная встреча","До 200 слов. Разделы «Кратко», «Обсудили», «Решения», «Следующие шаги». В начале дай суть в двух предложениях."),
+        ("daily","Daily","Сгруппируй по участникам, если они известны. Для каждого укажи сделанное, планы и блокеры."),
+        ("one","1:1","Выдели темы разговора, обратную связь, договорённости и вопросы к следующей встрече."),
+        ("project","Проектная встреча","Опиши статус, решения, риски, зависимости и задачи со сроками и ответственными, если они названы."),
+        ("interview","Интервью","Сгруппируй вопросы и краткие ответы по темам. Отдельно укажи открытые вопросы и дальнейшие шаги. Избегай оценочных суждений."),
+        ("lesson","Урок английского","Выдели темы урока, английские выражения с переводом, явные исправления преподавателя и домашнее задание. Не считай сбои распознавания ошибками ученика."),
+        ("follow_up","Follow-up","До 150 слов. Поблагодари за встречу. Кратко перечисли подтверждённые решения, следующие шаги и открытые вопросы. Предложи уточнить договорённости."),
+    ].into_iter().map(|(key,name,instructions)| Template{id:format!("builtin.{key}"),name:name.into(),letter:key=="follow_up",instructions:instructions.into()}).collect()
+}
+
+fn catalog(dir: &Path) -> Result<Vec<Template>, String> {
+    let mut list = builtin();
+    match fs::read(dir.join(FILE)) {
+        Ok(data) => {
+            let custom: Vec<Template> = serde_json::from_slice(&data).map_err(|_| READ)?;
+            if custom.iter().any(|t| Uuid::parse_str(&t.id).is_err()) {
+                return Err(READ.into());
+            }
+            list.extend(custom);
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(_) => return Err(READ.into()),
+    }
+    Ok(list)
+}
+
+fn change(dir: &Path, mut item: Template, remove: bool) -> Result<Vec<Template>, String> {
+    let _guard = TEMPLATE_LOCK.lock().map_err(|_| WRITE)?;
+    let mut list = catalog(dir)?;
+    let offset = builtin().len();
+    if item.id.starts_with("builtin.") {
+        return Err("Встроенный шаблон можно только скопировать".into());
+    }
+    if item.id.is_empty() && !remove {
+        item.id = Uuid::new_v4().to_string()
+    } else if !list.iter().any(|t| t.id == item.id) {
+        return Err("Шаблон уже удалён".into());
+    }
+    list.retain(|t| t.id != item.id);
+    if !remove {
+        item.name = item.name.trim().into();
+        item.instructions = item.instructions.trim().into();
+        if item.name.is_empty()
+            || item.name.chars().count() > 80
+            || item.name.chars().any(char::is_control)
+            || item.instructions.is_empty()
+            || item.instructions.chars().count() > 4000
+        {
+            return Err("Введите название до 80 символов и инструкции до 4000 символов".into());
+        }
+        if list
+            .iter()
+            .any(|t| t.name.to_lowercase() == item.name.to_lowercase())
+        {
+            return Err("Шаблон с таким названием уже есть".into());
+        }
+        list.push(item);
+    }
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|_| WRITE)?;
+    serde_json::to_writer(&mut tmp, &list[offset..]).map_err(|_| WRITE)?;
+    tmp.persist(dir.join(FILE)).map_err(|_| WRITE)?;
+    Ok(list)
+}
+
+#[tauri::command]
+pub(crate) fn summary_templates(app: tauri::AppHandle) -> Result<Vec<Template>, String> {
+    catalog(&root(&app)?)
+}
+#[tauri::command]
+pub(crate) fn summary_template_change(
+    app: tauri::AppHandle,
+    item: Template,
+    remove: bool,
+) -> Result<Vec<Template>, String> {
+    change(&root(&app)?, item, remove)
+}
+
+#[derive(Clone, Deserialize)]
+pub(crate) struct Source {
+    id: String,
+    version: u32,
+    fingerprint: String,
+    template: String,
+}
+
+fn input(dir: &Path, s: &Source) -> Result<(Template, String), String> {
+    let tpl = catalog(dir)?
+        .into_iter()
+        .find(|t| t.id == s.template)
+        .ok_or("Выберите шаблон")?;
+    let text = AudioManifestStore::open(dir)
+        .map_err(|_| DB)?
+        .get_final_transcript_version(&s.id, s.version)
+        .map_err(|_| DB)?
+        .ok_or(CHANGED)?
+        .body_markdown;
+    if text.trim().is_empty() || body_fingerprint(&text) != s.fingerprint {
+        return Err(CHANGED.into());
+    }
+    Ok((tpl, text))
+}
+
+fn generate(dir: &Path, s: &Source, profile: &str) -> Result<String, String> {
+    let settings = Settings::load(dir)?.ok_or(MODEL)?;
+    let p = settings
+        .profiles
+        .iter()
+        .find(|p| p.id == profile)
+        .ok_or(MODEL)?;
+    let (tpl, text) = input(dir, s)?;
+    let client: Box<dyn LlmClient> = if p.engine() == "ollama" {
+        Box::new(OllamaNativeClient::new(&p.url, &p.model))
+    } else {
+        let client = OpenAiCompatLlmClient::new(&p.url, &p.model);
+        Box::new(if p.provider == "lmstudio" {
+            client.without_reasoning()
+        } else {
+            client
+        })
+    };
+    let (system, user) = document_prompts(&text, &tpl.instructions, tpl.letter);
+    let mut response = client.complete(&system, &user);
+    // Старые версии сервера могут отклонить параметр быстрого режима.
+    if p.provider == "lmstudio"
+        && matches!(&response, Err(LlmError::Http{status:400|422,body}) if body.to_ascii_lowercase().contains("reasoning"))
+    {
+        response = OpenAiCompatLlmClient::new(&p.url, &p.model).complete(&system, &user);
+    }
+    response.map_err(|e| match e {
+        LlmError::Http { status, .. } => {
+            format!("Ошибка сервера HTTP {status}. Проверьте модель и размер контекста.")
+        }
+        LlmError::Timeout { seconds } => format!(
+            "Модель не ответила за {seconds} с. Проверьте размер контекста и загрузку модели."
+        ),
+        LlmError::EmptyResponse => "Модель вернула пустой ответ".into(),
+        _ => "Проверьте, что локальный сервер запущен и модель доступна".into(),
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn summary_generate(
+    app: tauri::AppHandle,
+    source: Source,
+    profile: String,
+) -> Result<String, String> {
+    let dir = root(&app)?;
+    tauri::async_runtime::spawn_blocking(move || generate(&dir, &source, &profile))
+        .await
+        .map_err(|_| "Не удалось создать черновик")?
+}
+
+fn save(dir: &Path, s: Source, body: String) -> Result<String, String> {
+    let (tpl, _) = input(dir, &s)?;
+    if body.trim().is_empty() {
+        return Err("Пустой документ".into());
+    }
+    let id = Uuid::new_v4().to_string();
+    let artifact = Artifact {
+        id: id.clone(),
+        meeting_id: s.id,
+        kind: if tpl.letter {
+            ArtifactKind::FollowUp
+        } else {
+            ArtifactKind::Brief
+        },
+        template_id: tpl.id,
+        body_markdown: body.trim().into(),
+        created_at_ms: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64,
+        source_version: Some(s.version),
+        source_fingerprint: Some(s.fingerprint),
+    };
+    AudioManifestStore::open(dir)
+        .map_err(|_| DB)?
+        .insert_artifact(&artifact)
+        .map_err(|_| "Не удалось сохранить документ")?;
+    Ok(id)
+}
+
+fn publish(
+    dir: &Path,
+    library: &crate::Library,
+    source: Source,
+    body: String,
+) -> Result<Option<String>, String> {
+    let id = save(dir, source, body)?;
+    // Запись уже зафиксирована. Если снимок занят, повторно сохранять нельзя.
+    let Ok(mut guard) = library.0.lock() else {
+        return Ok(None);
+    };
+    let Ok(snapshot) = storage::LibrarySnapshot::open(dir) else {
+        return Ok(None);
+    };
+    *guard = Some(snapshot);
+    Ok(Some(id))
+}
+
+#[tauri::command]
+pub(crate) fn summary_save(
+    app: tauri::AppHandle,
+    library: tauri::State<'_, crate::Library>,
+    source: Source,
+    body: String,
+) -> Result<Option<String>, String> {
+    publish(&root(&app)?, &library, source, body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use domain::FinalTranscript;
+    fn fixture(dir: &Path, text: &str) -> Source {
+        let mut writer = AudioManifestStore::open(dir).unwrap();
+        writer.begin_session("a", 10, "Тест").unwrap();
+        writer.end_session(20).unwrap();
+        writer
+            .upsert_final_transcript(&FinalTranscript {
+                meeting_id: "a".into(),
+                version: 2,
+                created_at_ms: 30,
+                body_markdown: text.into(),
+            })
+            .unwrap();
+        Source {
+            id: "a".into(),
+            version: 2,
+            template: "builtin.brief".into(),
+            fingerprint: body_fingerprint(text),
+        }
+    }
+    #[test]
+    fn protected_and_custom_templates() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let mut item = builtin().pop().unwrap();
+        assert!(change(dir, item.clone(), true).is_err());
+        item.id.clear();
+        assert!(change(dir, item.clone(), false).is_err());
+        item.name = "Моё письмо".into();
+        let mut copy = change(dir, item, false).unwrap().pop().unwrap();
+        assert!(copy.letter);
+        copy.instructions = "Уточни сроки".into();
+        change(dir, copy.clone(), false).unwrap();
+        assert_eq!(
+            catalog(dir).unwrap().last().unwrap().instructions,
+            "Уточни сроки"
+        );
+        assert_eq!(change(dir, copy, true).unwrap().len(), 7);
+    }
+
+    #[test]
+    fn save_checks_version_and_keeps_history() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let s = fixture(dir, "Текст");
+        let library = crate::Library(std::sync::Mutex::new(Some(
+            storage::LibrarySnapshot::open(dir).unwrap(),
+        )));
+        assert!(generate(dir, &s, "missing").is_err());
+        save(dir, s, "Первый".into()).unwrap();
+        let mut s = Source {
+            id: "a".into(),
+            version: 2,
+            template: "builtin.follow_up".into(),
+            fingerprint: body_fingerprint("Текст"),
+        };
+        assert!(save(
+            dir,
+            Source {
+                fingerprint: "old".into(),
+                ..s.clone()
+            },
+            "Письмо".into()
+        )
+        .is_err());
+        assert!(save(dir, s.clone(), " ".into()).is_err());
+        s.version = 3;
+        assert!(input(dir, &s).is_err());
+        s.version = 2;
+        let id = publish(dir, &library, s, "Второй".into()).unwrap().unwrap();
+        let rows = AudioManifestStore::open(dir)
+            .unwrap()
+            .list_artifacts("a")
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        let guard = library.0.lock().unwrap();
+        let detail = crate::read_detail(guard.as_ref().unwrap(), "a").unwrap();
+        assert!(detail
+            .documents
+            .iter()
+            .any(|d| d.artifact.as_ref() == Some(&id)));
+        assert_eq!(detail.documents.len(), 3);
+        assert!(detail.documents.iter().all(|d| !d.stale));
+        assert!(detail
+            .documents
+            .iter()
+            .any(|d| d.artifact.as_ref() == Some(&rows[0].id)));
+        assert!(rows
+            .iter()
+            .any(|a| a.kind == ArtifactKind::FollowUp && a.source_version == Some(2)));
+    }
+
+    #[test]
+    #[ignore = "Явно переданный обезличенный текст и локальная LM Studio"]
+    fn local_sample() {
+        let dir = tempfile::tempdir().unwrap();
+        let sample = std::env::var("RAFT_SAMPLE").unwrap();
+        let mut s = fixture(dir.path(), &fs::read_to_string(&sample).unwrap());
+        Settings {
+            profiles: vec![model_settings::Profile {
+                id: "local".into(),
+                name: "Локальная".into(),
+                url: "http://127.0.0.1:1234".into(),
+                model: "raft13".into(),
+                provider: "lmstudio".into(),
+            }],
+            post: Some("local".into()),
+            ..Settings::default()
+        }
+        .save(dir.path())
+        .unwrap();
+        let mut item = builtin().remove(0);
+        item.id.clear();
+        item.name = "Проверка".into();
+        item.instructions = "Дай два раздела «Главное» и «Вопросы».".into();
+        let custom = change(dir.path(), item, false).unwrap().pop().unwrap();
+        for (i, key) in ["builtin.brief", "builtin.follow_up", &custom.id]
+            .iter()
+            .enumerate()
+        {
+            s.template = key.to_string();
+            let result = generate(dir.path(), &s, "local").unwrap();
+            assert!(result.chars().count() > 40);
+            fs::write(format!("{sample}.{i}"), &result).unwrap();
+            save(dir.path(), s.clone(), result).unwrap();
+        }
+        let rows = AudioManifestStore::open(dir.path())
+            .unwrap()
+            .list_artifacts("a")
+            .unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().any(|a| a.template_id == custom.id));
+    }
+}

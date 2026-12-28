@@ -1088,3 +1088,124 @@ test("Обучение · контрольная встреча, отмена, W
   await page.getByText("Удалить копию", { exact: true }).click();
   await expect(page.getByText("История экспериментов")).toHaveCount(0);
 });
+
+test("Итоги, письмо и собственный шаблон в библиотеке", async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    const docs: Record<string, unknown>[] = [
+      {
+        version: 2,
+        body: "Обсудили первый запуск",
+        title: "Расшифровка · v2",
+        fingerprint: "abc",
+      },
+    ];
+    const templates = [
+      {
+        id: "builtin.brief",
+        name: "Обычная встреча",
+        letter: false,
+        instructions: "Главное",
+      },
+      {
+        id: "builtin.follow_up",
+        name: "Follow-up",
+        letter: true,
+        instructions: "Поблагодари за встречу",
+      },
+    ];
+    Object.defineProperty(window, "__TAURI__", {
+      value: {
+        window: { getCurrentWindow: () => ({ setTheme: async () => {} }) },
+        core: {
+          invoke: async (
+            command: string,
+            args: {
+              source: {
+                template: string;
+                fingerprint: string;
+                version: number;
+              };
+              profile: string;
+              body: string;
+              item: (typeof templates)[0];
+            },
+          ) => {
+            switch (command) {
+              case "library_list":
+                return [
+                  {
+                    id: "a",
+                    title: "Обсуждение",
+                    startedAt: 1700000000000,
+                    duration: 60000,
+                    hasFinal: true,
+                    artifactCount: 0,
+                  },
+                ];
+              case "library_detail":
+                return { channels: ["mic", "system"], documents: docs };
+              case "summary_templates":
+                return templates;
+              case "model_settings_load":
+                return {
+                  settings: {
+                    profiles: [{ id: "local", model: "m", name: "Локальная" }],
+                    post: "local",
+                  },
+                };
+              case "summary_template_change":
+                return [...templates, { ...args.item, id: "custom" }];
+              case "summary_generate":
+                if (
+                  args.source.fingerprint !== "abc" ||
+                  args.source.version !== 2 ||
+                  args.profile !== "local"
+                )
+                  throw "Источник изменён";
+                return args.source.template === "custom"
+                  ? "Черновик итогов"
+                  : "Тема письма";
+              case "summary_save":
+                docs.push({
+                  title: "Документ",
+                  artifact: "new",
+                  body: args.body,
+                });
+                return "new";
+              default:
+                throw "Нет команды";
+            }
+          },
+        },
+      },
+    });
+  });
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await page.goto("/");
+  await button("Итоги").click();
+  await button("Новый шаблон").click();
+  await page.getByLabel("Название", { exact: true }).fill("Ретроспектива");
+  await page.getByLabel("Инструкции для модели").fill("Что улучшить");
+  await button("Сохранить шаблон").click();
+  await expect(button("Ретроспектива")).toHaveAttribute("aria-pressed", "true");
+  await page.screenshot({ path: info.outputPath("summary-light.png") });
+  await button("Составить итоги").click();
+  const body = page.getByLabel("Текст документа");
+  await expect(body).toHaveValue("Черновик итогов");
+  await body.fill("Проверенные итоги");
+  await button("Сохранить во встрече").click();
+  await expect(page.locator("article")).toHaveText("Проверенные итоги");
+  await page.getByLabel("Материал встречи").selectOption("0");
+  await button("Тёмная").click();
+  await page.setViewportSize({ width: 740, height: 510 });
+  await button("Письмо").click();
+  await page.screenshot({ path: info.outputPath("letter-dark.png") });
+  await button("Написать письмо").click();
+  await expect(body).toHaveValue("Тема письма");
+  await button("Закрыть").click();
+  await button("Отбросить").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});

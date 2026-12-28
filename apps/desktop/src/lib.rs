@@ -1,5 +1,6 @@
 mod editor;
 mod lab;
+mod summaries;
 use lab::reference::dataset::training;
 mod recording;
 pub use recording::stop_before_exit;
@@ -29,6 +30,9 @@ struct Meeting {
 
 #[derive(Serialize)]
 struct Document {
+    artifact: Option<String>,
+    fingerprint: Option<String>,
+    created: Option<u64>,
     version: Option<u32>,
     title: String,
     body: String,
@@ -104,6 +108,9 @@ fn read_detail(
     let mut documents: Vec<_> = finals
         .into_iter()
         .map(|t| Document {
+            artifact: None,
+            fingerprint: Some(body_fingerprint(&t.body_markdown)),
+            created: None,
             version: Some(t.version),
             title: format!("Расшифровка · v{}", t.version),
             body: t.body_markdown,
@@ -118,6 +125,9 @@ fn read_detail(
         let source = a.source_version.zip(a.source_fingerprint);
         let stale = source.is_some() && latest.is_some() && source != latest;
         documents.push(Document {
+            artifact: Some(a.id),
+            fingerprint: None,
+            created: Some(a.created_at_ms),
             version: None,
             title: format!(
                 "{kind} · {}",
@@ -142,6 +152,9 @@ fn read_detail(
             .collect::<Vec<_>>()
             .join("\n\n");
         documents.push(Document {
+            artifact: None,
+            fingerprint: None,
+            created: None,
             version: None,
             title: "Живые субтитры".into(),
             body,
@@ -165,6 +178,10 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
             lab::reference::dataset::Export::default(),
         ))
         .invoke_handler(tauri::generate_handler![
+            summaries::summary_templates,
+            summaries::summary_template_change,
+            summaries::summary_generate,
+            summaries::summary_save,
             training::training_catalog,
             training::training_start,
             training::training_progress,

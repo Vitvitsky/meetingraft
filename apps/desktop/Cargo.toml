@@ -16,6 +16,7 @@ meetingraft-bench = { path = "../../rust/crates/bench", features = ["whisper"] }
 meetingraft-stt = { path = "../../rust/crates/stt", features = ["whisper"] }
 tempfile = "3"
 meetingraft-ffi = { path = "../../rust/crates/ffi", features = ["whisper"] }
+meetingraft-postcall = { path = "../../rust/crates/postcall" }
 uuid = { version = "1", features = ["v4"] }
 meetingraft-model-settings = { path = "../../rust/crates/model-settings" }
 meetingraft-local-http = { path = "../../rust/crates/local-http" }
