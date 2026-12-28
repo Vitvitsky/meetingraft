@@ -1,5 +1,6 @@
 mod editor;
 mod lab;
+mod lan;
 mod summaries;
 use lab::reference::dataset::training;
 mod recording;
@@ -178,6 +179,8 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
             lab::reference::dataset::Export::default(),
         ))
         .invoke_handler(tauri::generate_handler![
+            lan::lan_configure,
+            lan::lan_generate,
             summaries::summary_templates,
             summaries::summary_template_change,
             summaries::summary_generate,

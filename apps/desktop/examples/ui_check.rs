@@ -58,6 +58,15 @@ fn check(window: &WebviewWindow) -> Result<(), String> {
                 ".summary-list button:nth-child(7)",
                 ".mr-dialog button[aria-label='Закрыть']",
             ] {
+                if selector.starts_with(".mr-dialog")
+                    && std::env::var_os("MEETINGRAFT_CHECK_LAN").is_some()
+                {
+                    let verified = r#"!!document.querySelector('.summary select option[value="@lan"]') && document.querySelector('.summary select').value !== '@lan'"#;
+                    if evaluate(window, verified)? != "true" {
+                        return Err("Проверьте сетевую модель и локальное назначение".into());
+                    }
+                    println!("Сетевая модель доступна без автоматического выбора");
+                }
                 let script = format!(r#"!!document.querySelector("{selector}")"#);
                 for _ in 0..50 {
                     if evaluate(window, &script)? == "true" {

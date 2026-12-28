@@ -131,6 +131,11 @@ fn input(dir: &Path, s: &Source) -> Result<(Template, String), String> {
     Ok((tpl, text))
 }
 
+pub(crate) fn prompts(dir: &Path, s: &Source) -> Result<(String, String), String> {
+    let (tpl, text) = input(dir, s)?;
+    Ok(document_prompts(&text, &tpl.instructions, tpl.letter))
+}
+
 fn generate(dir: &Path, s: &Source, profile: &str) -> Result<String, String> {
     let settings = Settings::load(dir)?.ok_or(MODEL)?;
     let p = settings
@@ -138,7 +143,7 @@ fn generate(dir: &Path, s: &Source, profile: &str) -> Result<String, String> {
         .iter()
         .find(|p| p.id == profile)
         .ok_or(MODEL)?;
-    let (tpl, text) = input(dir, s)?;
+    let (system, user) = prompts(dir, s)?;
     let client: Box<dyn LlmClient> = if p.engine() == "ollama" {
         Box::new(OllamaNativeClient::new(&p.url, &p.model))
     } else {
@@ -149,7 +154,7 @@ fn generate(dir: &Path, s: &Source, profile: &str) -> Result<String, String> {
             client
         })
     };
-    let (system, user) = document_prompts(&text, &tpl.instructions, tpl.letter);
+
     let mut response = client.complete(&system, &user);
     // Старые версии сервера могут отклонить параметр быстрого режима.
     if p.provider == "lmstudio"
