@@ -105,7 +105,9 @@ struct Capture {
             return update.fail(capture.lastError?.contains("Whisper") == true ? modelError : "Не удалось открыть сессию. Проверьте хранилище и модель.")
         }
         update.id = id
-        let start = ContinuousClock.now
+        #if !CONTROL
+            let start = ContinuousClock.now
+        #endif
         var issue: String?
         if !capture.systemAudioAvailable {
             issue = systemError
@@ -117,7 +119,11 @@ struct Capture {
                 if !control.send() { break }
             #endif
             try? await Task.sleep(for: .milliseconds(100))
-            update.seconds = Int(start.duration(to: .now).components.seconds)
+            #if CONTROL
+                update.seconds = control.audioSeconds
+            #else
+                update.seconds = Int(start.duration(to: .now).components.seconds)
+            #endif
             if capture.lastError != nil {
                 issue = "Сбой сохранения аудио. Проверьте свободное место и доступ к библиотеке."
                 break

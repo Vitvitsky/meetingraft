@@ -1,5 +1,7 @@
 //! Движок meeting session MeetingRaft.
 
+mod echo_guard;
+pub use echo_guard::suppress_echo;
 mod engine;
 mod fake_captions;
 mod mixer;

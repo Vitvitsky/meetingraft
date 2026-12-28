@@ -61,6 +61,7 @@ pub struct MixedFrame {
 /// Слот времени: до одного чанка на канал.
 #[derive(Default)]
 struct Slot {
+    timed: bool,
     mic: Option<Vec<i16>>,
     system: Option<Vec<i16>>,
 }
@@ -78,6 +79,8 @@ pub struct ChannelMixer {
     late_chunks: u64,
     mic_gain: f32,
     system_gain: f32,
+    echo: crate::echo_guard::EchoGuard,
+    last_slot: Option<u64>,
 }
 
 impl Default for ChannelMixer {
@@ -103,6 +106,8 @@ impl ChannelMixer {
             late_chunks: 0,
             mic_gain: 1.0,
             system_gain: 1.0,
+            echo: Default::default(),
+            last_slot: None,
         }
     }
 
@@ -124,6 +129,10 @@ impl ChannelMixer {
         self.next_slot = 0;
         self.dominant = AudioChannel::Mic;
         self.late_chunks = 0;
+        self.echo = Default::default();
+        self.last_slot = None;
+        self.mic_gain = 1.;
+        self.system_gain = 1.;
     }
 
     /// Положить чанк канала в слот по его метке времени.
@@ -143,6 +152,36 @@ impl ChannelMixer {
             Some(highest) => highest.max(index),
             None => index,
         });
+    }
+
+    /// Часы источников общие, но границы их чанков различаются.
+    /// При заполнении слота сохраняем фазу каждого источника внутри 100 мс.
+    pub fn push_timed(&mut self, channel: AudioChannel, mut pcm: &[i16], mut timestamp_ms: u64) {
+        if self.slot_ms != DEFAULT_SLOT_MS || pcm.len() > 1600 {
+            self.push(channel, pcm, timestamp_ms);
+            return;
+        }
+        while !pcm.is_empty() {
+            let index = timestamp_ms / 100;
+            let start = (timestamp_ms % 100) as usize * 16;
+            let n = pcm.len().min(1600 - start);
+            if index < self.next_slot {
+                self.late_chunks += 1;
+            } else {
+                let slot = self.slots.entry(index).or_default();
+                let target = match channel {
+                    AudioChannel::Mic => &mut slot.mic,
+                    AudioChannel::System => &mut slot.system,
+                };
+                let buf = target.get_or_insert_with(Vec::new);
+                buf.resize(buf.len().max(start + n), 0);
+                buf[start..start + n].copy_from_slice(&pcm[..n]);
+                slot.timed = true;
+                self.highest_slot = Some(self.highest_slot.map_or(index, |i| i.max(index)));
+            }
+            pcm = &pcm[n..];
+            timestamp_ms = (index + 1) * 100;
+        }
     }
 
     /// Отдать готовые слоты по порядку. Слот готов, когда пришли все
@@ -173,7 +212,9 @@ impl ChannelMixer {
     }
 
     fn is_ready(&self, index: u64, slot: &Slot) -> bool {
-        let complete = slot.mic.is_some() && (!self.system_expected || slot.system.is_some());
+        let ready =
+            |buf: &Option<Vec<i16>>| buf.as_ref().is_some_and(|v| !slot.timed || v.len() == 1600);
+        let complete = ready(&slot.mic) && (!self.system_expected || ready(&slot.system));
         if complete {
             return true;
         }
@@ -184,11 +225,22 @@ impl ChannelMixer {
     }
 
     fn mix(&mut self, index: u64, slot: Slot) -> MixedFrame {
-        let mic = slot.mic.unwrap_or_default();
+        let mut mic = slot.mic.unwrap_or_default();
         let system = slot.system.unwrap_or_default();
+        if self.last_slot.is_some_and(|last| last + 1 != index) {
+            self.echo = Default::default();
+        }
+        self.last_slot = Some(index);
+        let echo = slot.timed && self.echo.filter(&mut mic, &system);
         let mic_rms = rms(&mic);
         let system_rms = rms(&system);
-        self.mic_gain = smooth_gain(self.mic_gain, target_gain(mic_rms));
+        // При двух дорожках усиленный фон микрофона поднимает порог
+        // гейта выше тихой речи из системы, особенно после удаления эха.
+        self.mic_gain = if slot.timed && self.system_expected {
+            1.0
+        } else {
+            smooth_gain(self.mic_gain, target_gain(mic_rms))
+        };
         self.system_gain = smooth_gain(self.system_gain, target_gain(system_rms));
 
         let len = mic.len().max(system.len());
@@ -203,7 +255,11 @@ impl ChannelMixer {
         // Доминирование считается по **исходным** уровням: после
         // выравнивания каналы сравнялись бы по определению, и атрибуция
         // говорящего превратилась бы в подбрасывание монеты.
-        self.dominant = next_dominant(self.dominant, mic_rms, system_rms);
+        self.dominant = if echo && mic_rms <= system_rms {
+            AudioChannel::System
+        } else {
+            next_dominant(self.dominant, mic_rms, system_rms)
+        };
         self.next_slot = index + 1;
 
         MixedFrame {

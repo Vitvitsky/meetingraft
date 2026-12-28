@@ -19,13 +19,13 @@ pub enum SttBackendKind {
 /// Live pipeline над любым `SttEngine`.
 ///
 /// Движок работает с миксом каналов и не знает, кто говорит, поэтому
-/// pipeline считает, сколько кадров с последнего события пришло с каждого
+/// pipeline учитывает громкость кадров с последнего события для каждого
 /// канала, и ставит мажоритарный канал на выданные события (ADR-009).
 pub struct LiveCaptionPipeline {
     engine: Box<dyn SttEngine>,
     backend: SttBackendKind,
-    mic_frames: u32,
-    system_frames: u32,
+    mic_weight: u64,
+    system_weight: u64,
 }
 
 impl LiveCaptionPipeline {
@@ -39,8 +39,8 @@ impl LiveCaptionPipeline {
         Self {
             engine,
             backend,
-            mic_frames: 0,
-            system_frames: 0,
+            mic_weight: 0,
+            system_weight: 0,
         }
     }
 
@@ -81,9 +81,11 @@ impl LiveCaptionPipeline {
         sample_rate: u32,
         dominant: AudioChannel,
     ) -> Vec<CaptionEvent> {
+        // Паузы не голосуют, а короткий всплеск имеет ограниченный вес.
+        let weight = (crate::frame_rms(pcm) as u64).saturating_sub(120).min(3000);
         match dominant {
-            AudioChannel::Mic => self.mic_frames += 1,
-            AudioChannel::System => self.system_frames += 1,
+            AudioChannel::Mic => self.mic_weight += weight,
+            AudioChannel::System => self.system_weight += weight,
         }
         let events = self.engine.push_pcm(pcm, sample_rate);
         self.attribute(events)
@@ -115,14 +117,14 @@ impl LiveCaptionPipeline {
             event.channel = channel;
         }
         if events.iter().any(|e| e.phase == CaptionPhase::Final) {
-            self.mic_frames = 0;
-            self.system_frames = 0;
+            self.mic_weight = 0;
+            self.system_weight = 0;
         }
         events
     }
 
     fn majority_channel(&self) -> AudioChannel {
-        if self.system_frames > self.mic_frames {
+        if self.system_weight > self.mic_weight {
             AudioChannel::System
         } else {
             AudioChannel::Mic
@@ -218,6 +220,17 @@ mod tests {
         let events = pipeline.push_frame(&speech(1000), 16_000, AudioChannel::System);
 
         assert!(!events.is_empty(), "ожидался partial");
+        assert!(events.iter().all(|e| e.channel == AudioChannel::System));
+    }
+
+    #[test]
+    fn long_mic_silence_cannot_claim_system_speech() {
+        let mut pipeline = LiveCaptionPipeline::mock(LanguagePolicy::default_v1());
+        for _ in 0..30 {
+            pipeline.push_frame(&silence(1600), 16_000, AudioChannel::Mic);
+        }
+        let events = pipeline.push_frame(&speech(3200), 16_000, AudioChannel::System);
+        assert!(!events.is_empty());
         assert!(events.iter().all(|e| e.channel == AudioChannel::System));
     }
 

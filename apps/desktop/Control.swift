@@ -12,6 +12,11 @@ final class Control {
     private let mic = Tap()
     private let system = Tap()
     private var tick = 0
+    // Смена дорожек определяется количеством отправленных 100-мс блоков.
+    // При занятом GPU настенные часы могут обогнать контрольный сигнал.
+    var audioSeconds: Int {
+        tick / 10
+    }
     private let speech: [Float]
     private let missing: Bool
 
