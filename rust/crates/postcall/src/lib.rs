@@ -7,6 +7,7 @@ mod diff;
 mod edit_service;
 mod edits;
 mod jobs;
+pub mod lan;
 mod llm;
 mod llm_http;
 mod merge;

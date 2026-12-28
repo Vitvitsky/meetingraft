@@ -8,6 +8,9 @@ pub(crate) struct State {
     settings: Settings,
     inventory: Inventory,
     persisted: bool,
+    lan: Option<crate::lan::Target>,
+    keychain: bool,
+    lan_error: Option<String>,
 }
 
 pub(crate) fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -22,7 +25,11 @@ pub(crate) fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 pub(crate) fn model_settings_load(app: tauri::AppHandle) -> Result<State, String> {
     let root = root(&app)?;
     let saved = Settings::load(&root)?;
+    let lan = crate::lan::target();
     Ok(State {
+        keychain: cfg!(target_os = "macos"),
+        lan_error: lan.as_ref().err().cloned(),
+        lan: lan.unwrap_or_default(),
         persisted: saved.is_some(),
         settings: saved.unwrap_or_default(),
         inventory: inventory(&root),

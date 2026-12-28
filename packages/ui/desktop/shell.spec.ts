@@ -1148,8 +1148,12 @@ test("Итоги, письмо и собственный шаблон в биб�
                 return { channels: ["mic", "system"], documents: docs };
               case "summary_templates":
                 return templates;
+              case "lan_generate":
+                document.documentElement.dataset.lanSent = "true";
+                return "Письмо из сети";
               case "model_settings_load":
                 return {
+                  lan: { model: "demo", url: "http://10.0.0.1:8001" },
                   settings: {
                     profiles: [{ id: "local", model: "m", name: "Локальная" }],
                     post: "local",
@@ -1208,4 +1212,19 @@ test("Итоги, письмо и собственный шаблон в биб�
   await button("Закрыть").click();
   await button("Отбросить").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await button("Письмо").click();
+  const model = page.getByLabel("Модель постобработки");
+  await expect(model).toHaveValue("local");
+  await model.selectOption("@lan");
+  await button("Написать письмо").click();
+  await expect(page.getByText(/HTTP не шифрует/)).toBeVisible();
+  await button("Отмена").click();
+  await expect(page.locator("html")).not.toHaveAttribute(
+    "data-lan-sent",
+    "true",
+  );
+  await button("Написать письмо").click();
+  await button("Передать один раз").click();
+  await expect(body).toHaveValue("Письмо из сети");
 });

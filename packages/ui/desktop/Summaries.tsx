@@ -1,3 +1,4 @@
+import type { Target } from "./Lan";
 import { useState, useRef } from "react";
 import { Copy, Mail, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
 import { Button, Feedback, Modal } from "../src";
@@ -11,7 +12,10 @@ type Template = {
   instructions: string;
 };
 type Profile = { id: string; name: string; model: string };
-type Config = { settings: { profiles: Profile[]; post: string | null } };
+type Config = {
+  lan?: Target | null;
+  settings: { profiles: Profile[]; post: string | null };
+};
 type Props = {
   id: string;
   version: number;
@@ -30,12 +34,14 @@ export function Summaries({ id, version, fingerprint, saved, models }: Props) {
   const [selected, choose] = useState(basic);
   const [editing, edit] = useState<Template>();
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [lan, setLan] = useState<Target | null>(null);
   const [profile, setProfile] = useState("");
   const [draft, setDraft] = useState<string>();
   const [error, fail] = useState("");
   const [busy, wait] = useState("");
-  const [confirm, ask] = useState<"delete" | "close" | "reset">();
+  const [confirm, ask] = useState<"lan" | "delete" | "close" | "reset">();
   const item = templates.find((t) => t.id === selected);
+  const network = profile === "@lan" && lan;
   const source = { id, version, fingerprint, template: selected };
   async function run(status: string, action: () => Promise<void>) {
     const request = ++ticket.current;
@@ -50,6 +56,15 @@ export function Summaries({ id, version, fingerprint, saved, models }: Props) {
       if (request === ticket.current) wait("");
     }
   }
+  function generate() {
+    void run(generating, async () => {
+      const request = ticket.current;
+      const text = network
+        ? await invoke<string>("lan_generate", { source, confirmed: network })
+        : await invoke<string>("summary_generate", { source, profile });
+      if (request === ticket.current) setDraft(text);
+    });
+  }
   function start(template: string) {
     choose(template);
     show(true);
@@ -58,11 +73,13 @@ export function Summaries({ id, version, fingerprint, saved, models }: Props) {
     setTemplates([]);
     setProfiles([]);
     setProfile("");
+    setLan(null);
     void run("Загрузка шаблонов…", async () => {
       setTemplates(await invoke<Template[]>("summary_templates"));
-      const { settings } = await invoke<Config>("model_settings_load");
+      const { settings, lan } = await invoke<Config>("model_settings_load");
+      setLan(lan ?? null);
       setProfiles(settings.profiles);
-      setProfile(settings.post ?? "");
+      setProfile(settings.post === "@lan" ? "" : (settings.post ?? ""));
     });
   }
   function update(value: Template, remove = false) {
@@ -111,14 +128,33 @@ export function Summaries({ id, version, fingerprint, saved, models }: Props) {
         trigger={null}
         title={title}
         closeLabel="Закрыть"
-        description={`Расшифровка v${version} · ${item?.letter ? "Письмо сохраняется как черновик, без отправки." : "Обработка на этом устройстве."}`}
+        description={`Расшифровка v${version} · ${network ? "Сетевой профиль · " + network.model : item?.letter ? "Письмо сохраняется как черновик, без отправки." : "Обработка на этом устройстве."}`}
         open={open}
         onOpenChange={(v) => {
           if (!v) close();
         }}
       >
         <div className="summary">
-          {confirm ? (
+          {confirm === "lan" && network ? (
+            <div className="summary-confirm">
+              <strong>
+                Передать расшифровку v{version} на {network.url}?
+              </strong>
+              <span>
+                Сервер получит весь текст, включая имена участников, и
+                инструкции шаблона «{item?.name}». Аудио останется на Маке.
+              </span>
+              {network.url.startsWith("http://") && (
+                <Feedback message="HTTP не шифрует текст встречи и ключ API. Продолжайте только в доверенной сети." />
+              )}
+              <div className="summary-actions">
+                <Button onClick={() => ask(undefined)}>Отмена</Button>
+                <Button variant="primary" onClick={generate}>
+                  Передать один раз
+                </Button>
+              </div>
+            </div>
+          ) : confirm ? (
             <div className="summary-confirm">
               <strong>
                 {confirm === "delete"
@@ -320,10 +356,10 @@ export function Summaries({ id, version, fingerprint, saved, models }: Props) {
                         )}
                       </div>
                     </div>
-                    {profiles.length ? (
+                    {profiles.length || lan ? (
                       <>
                         <label>
-                          Локальная модель
+                          Модель постобработки
                           <select
                             value={profile}
                             onChange={(e) => setProfile(e.target.value)}
@@ -334,23 +370,23 @@ export function Summaries({ id, version, fingerprint, saved, models }: Props) {
                                 {p.name} · {p.model}
                               </option>
                             ))}
+                            {lan && (
+                              <option value="@lan">
+                                Сеть · {lan.model} · {lan.url}
+                              </option>
+                            )}
                           </select>
                         </label>
                         <div className="summary-actions">
-                          <small>Модель получит текст без аудио.</small>
+                          <small>
+                            {network
+                              ? network.url
+                              : "Модель получит текст без аудио."}
+                          </small>
                           <Button
                             variant="primary"
                             disabled={!profile}
-                            onClick={() =>
-                              run(generating, async () => {
-                                const request = ticket.current;
-                                const text = await invoke<string>(
-                                  "summary_generate",
-                                  { source, profile },
-                                );
-                                if (request === ticket.current) setDraft(text);
-                              })
-                            }
+                            onClick={() => (network ? ask("lan") : generate())}
                           >
                             {item.letter
                               ? "Написать письмо"

@@ -1,3 +1,4 @@
+import { Lan, type Target } from "./Lan";
 import { useEffect, useState } from "react";
 import {
   Captions,
@@ -33,6 +34,9 @@ type Settings = {
   profiles: Profile[];
 };
 type Snapshot = {
+  lan?: Target | null;
+  keychain?: boolean;
+  lan_error?: string;
   settings: Settings;
   persisted: boolean;
   inventory: { whisper: string[]; gigaam: boolean; automatic: string | null };
@@ -392,6 +396,16 @@ export function Models({ onDirty }: { onDirty: (value: boolean) => void }) {
               </div>
             ))}
           </div>
+        )}
+        {saved.lan_error ? (
+          <Feedback error message={saved.lan_error} />
+        ) : (
+          saved.keychain && (
+            <Lan
+              current={saved.lan}
+              changed={(lan) => store({ ...saved, lan })}
+            />
+          )
         )}
       </fieldset>
       <div className="model-actions">
