@@ -1961,6 +1961,7 @@ dependencies = [
  "meetingraft-ffi",
  "meetingraft-local-http",
  "meetingraft-model-settings",
+ "meetingraft-postcall",
  "meetingraft-storage",
  "meetingraft-stt",
  "serde",

@@ -1,0 +1,114 @@
+.library .mr-dialog:has(.summary) {
+  width: min(610px, 94vw);
+  max-height: 92vh;
+  overflow: auto;
+}
+.summary fieldset,
+.summary form,
+.summary-confirm {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+}
+.summary label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+  min-width: 0;
+}
+.summary :is(select, input, textarea) {
+  font: inherit;
+  font-weight: 400;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 10px;
+  width: 100%;
+  min-width: 0;
+}
+.summary textarea {
+  line-height: 1.55;
+  resize: vertical;
+  min-height: 110px;
+}
+.summary textarea.summary-text {
+  height: 42vh;
+}
+.summary small {
+  color: var(--mut);
+  font-size: 13px;
+}
+.summary-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.summary-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  max-height: 205px;
+  overflow: auto;
+  padding: 2px;
+}
+.summary-list button {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  overflow-wrap: anywhere;
+  gap: 9px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--fg);
+  background: var(--card);
+  cursor: pointer;
+}
+.summary-list button:hover {
+  background: var(--soft);
+}
+.summary-list button[aria-pressed="true"] {
+  color: var(--ac);
+  background: var(--tint);
+  border-color: var(--ac);
+}
+.summary-list svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.summary-preview {
+  background: var(--soft);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  white-space: pre-wrap;
+  max-height: 165px;
+  overflow: auto;
+}
+.summary-preview .summary-actions {
+  margin-top: 8px;
+  justify-content: flex-start;
+}
+.summary .mr-feedback {
+  margin-top: 12px;
+}
+.summary fieldset[hidden] {
+  display: none;
+}
+.summary-pending {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+}
+.summary-pending svg {
+  color: var(--ac);
+}

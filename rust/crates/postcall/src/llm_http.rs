@@ -61,6 +61,8 @@ struct OllamaOptions {
 
 #[derive(Serialize)]
 struct ChatRequest<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<&'static str>,
     model: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     stream: Option<bool>,
@@ -110,6 +112,7 @@ struct OpenAiResponse {
 }
 
 struct HttpClient {
+    reasoning_effort: Option<&'static str>,
     base_url: String,
     model: String,
     timeout: Duration,
@@ -131,6 +134,7 @@ impl HttpClient {
         let client = local_http::client(&base_url, timeout);
 
         Self {
+            reasoning_effort: None,
             base_url,
             model,
             timeout,
@@ -155,6 +159,7 @@ impl HttpClient {
             .as_ref()
             .map_err(|error| LlmError::Transport(error.clone()))?;
         let request = ChatRequest {
+            reasoning_effort: self.reasoning_effort,
             model: &self.model,
             stream,
             messages: [
@@ -252,6 +257,13 @@ pub struct OpenAiCompatLlmClient {
 }
 
 impl OpenAiCompatLlmClient {
+    /// LM Studio может тратить весь бюджет запроса на рассуждения.
+    /// Обычные OpenAI-совместимые профили не получают этот параметр.
+    pub fn without_reasoning(mut self) -> Self {
+        self.http.reasoning_effort = Some("none");
+        self
+    }
+
     pub fn new(base_url: impl Into<String>, model: impl Into<String>) -> Self {
         Self {
             http: HttpClient::new(base_url, model),
@@ -411,6 +423,31 @@ mod tests {
             .expect("ответ");
 
         assert_eq!(answer, "ответ");
+    }
+
+    #[test]
+    fn fast_mode_is_opt_in() {
+        let mut server = Server::new();
+        let fast = server
+            .mock("POST", "/v1/chat/completions")
+            .match_body(Matcher::PartialJson(
+                serde_json::json!({"reasoning_effort":"none"}),
+            ))
+            .with_status(200)
+            .with_body(r#"{"choices":[{"message":{"content":"готово"}}]}"#)
+            .expect(1)
+            .create();
+        let result = OpenAiCompatLlmClient::new(server.url(), "local")
+            .without_reasoning()
+            .complete("sys", "user");
+        assert_eq!(result.unwrap(), "готово");
+        fast.assert();
+        assert!(
+            OpenAiCompatLlmClient::new(server.url(), "local")
+                .http
+                .reasoning_effort
+                .is_none()
+        );
     }
 
     /// Место настроек у двух провайдеров не путается.

@@ -1,3 +1,4 @@
+import { Summaries } from "./Summaries";
 import { Lab } from "./Lab";
 import { Transcript } from "./Transcript";
 import { Recording, RecordButton, useRecording } from "./Recording";
@@ -34,6 +35,9 @@ interface Detail {
   channels: string[];
   documents: {
     version?: number | null;
+    artifact?: string;
+    fingerprint?: string;
+    created?: number;
     title: string;
     body: string;
     stale: boolean;
@@ -66,12 +70,18 @@ function duration(ms: number | null) {
 function Details({
   meeting: m,
   preferred,
+  models,
+  added,
   edit,
 }: {
   meeting: Meeting;
   preferred?: number | null;
+  models: () => void;
+  added: () => void;
   edit: (version: number) => void;
 }) {
+  const [notice, setNotice] = useState(false);
+  const [saved, savedId] = useState("");
   const [detail, setDetail] = useState<Detail>();
   const [error, setError] = useState(false);
   const [index, select] = useState(0);
@@ -82,7 +92,11 @@ function Details({
         if (!current) return;
         setDetail(result);
         const first = result.documents.findIndex((d) =>
-          preferred != null ? d.version === preferred : d.body.trim(),
+          saved
+            ? d.artifact === saved
+            : preferred != null
+              ? d.version === preferred
+              : d.body.trim(),
         );
         select(Math.max(0, first));
       })
@@ -92,7 +106,7 @@ function Details({
     return () => {
       current = false;
     };
-  }, [m.id, preferred]);
+  }, [m.id, preferred, saved]);
   const doc = detail?.documents[index];
   return (
     <section
@@ -146,20 +160,42 @@ function Details({
             {detail.documents.map((d, i) => (
               <option key={i} value={i}>
                 {d.title}
+                {d.created
+                  ? " · " + new Date(d.created).toLocaleString("ru-RU")
+                  : ""}
                 {d.body.trim() ? "" : " · пусто"}
                 {d.stale ? " · устарело" : ""}
               </option>
             ))}
           </select>
           {doc.version != null && m.duration !== null && (
-            <Button
-              className="open-editor"
-              variant="primary"
-              onClick={() => edit(doc.version!)}
-            >
-              <FilePenLine />
-              Редактор расшифровки
-            </Button>
+            <div className="flex items-center flex-wrap gap-2">
+              <Button
+                className="open-editor"
+                variant="primary"
+                onClick={() => edit(doc.version!)}
+              >
+                <FilePenLine />
+                Редактор расшифровки
+              </Button>
+              {doc.fingerprint && doc.body.trim() && (
+                <Summaries
+                  key={doc.version}
+                  version={doc.version}
+                  id={m.id}
+                  fingerprint={doc.fingerprint}
+                  models={models}
+                  saved={(key) => {
+                    added();
+                    setNotice(!key);
+                    if (key) savedId(key);
+                  }}
+                />
+              )}
+            </div>
+          )}
+          {notice && (
+            <Feedback message="Документ сохранён. Обновите список встреч, чтобы увидеть его." />
           )}
           {doc.stale && (
             <Feedback message="Материал создан по предыдущему тексту расшифровки." />
@@ -269,9 +305,7 @@ export function Library({
         <strong>MeetingRaft</strong>
         <span className="grow" />
         <LockKeyhole />
-        <small>
-          {lab || models || recording || editor ? "Локально" : "Только чтение"}
-        </small>
+        <small>Локально</small>
         {tools}
       </header>
       <div className="layout">
@@ -429,6 +463,16 @@ export function Library({
                   <Details
                     key={chosen.id}
                     meeting={chosen}
+                    models={() => setModels(true)}
+                    added={() =>
+                      setMeetings((list) =>
+                        list.map((row) =>
+                          row.id === chosen.id
+                            ? { ...row, artifactCount: row.artifactCount + 1 }
+                            : row,
+                        ),
+                      )
+                    }
                     preferred={filter === 3 ? chosen.editableVersion : null}
                     edit={(version) => {
                       select(chosen.id);

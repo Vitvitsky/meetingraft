@@ -48,6 +48,33 @@ fn check(window: &WebviewWindow) -> Result<(), String> {
         if !ready || count == "0" {
             return Err("Не удалось открыть библиотеку".into());
         }
+        if std::env::var_os("MEETINGRAFT_CHECK_SUMMARIES").is_some() {
+            evaluate(
+                window,
+                "document.querySelector('.library nav button:nth-child(2)').click();true",
+            )?;
+            for selector in [
+                ".open-editor + button",
+                ".summary-list button:nth-child(7)",
+                ".mr-dialog button[aria-label='Закрыть']",
+            ] {
+                let script = format!(r#"!!document.querySelector("{selector}")"#);
+                for _ in 0..50 {
+                    if evaluate(window, &script)? == "true" {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+                if evaluate(window, &script)? != "true" {
+                    return Err(format!("Нет элемента {selector}"));
+                }
+                evaluate(
+                    window,
+                    &format!(r#"document.querySelector("{selector}").click();true"#),
+                )?;
+            }
+            println!("Открыты шаблоны для расшифровки без генерации");
+        }
         if std::env::var_os("MEETINGRAFT_CHECK_EDITOR").is_some() {
             evaluate(
                 window,

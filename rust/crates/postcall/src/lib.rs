@@ -38,7 +38,7 @@ pub use merge::{merge_channels, render_segments};
 pub use polish::{
     DEFAULT_BATCH_SIZE, PolishReport, format_batch, parse_polished, polish_prompts, polish_segments,
 };
-pub use prompts::{brief_prompts, follow_up_prompts};
+pub use prompts::{brief_prompts, document_prompts, follow_up_prompts};
 pub use speakers::{SpeakerStat, speaker_stats};
 pub use templates::{make_artifact, render_brief, render_follow_up};
 pub use term_from_edit::{promotable_term, term_from_edit};
