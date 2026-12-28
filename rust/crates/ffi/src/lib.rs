@@ -3382,7 +3382,13 @@ impl MeetingCore {
         // Оба канала идут в микшер; STT получает выровненный микс, а канал
         // говорящего приезжает отдельным полем события (ADR-009).
         let samples = pcm_bytes_to_i16(&pcm);
-        guard.mixer.push(domain_channel, &samples, timestamp_ms);
+        if sample_rate == SAMPLE_RATE_HZ {
+            guard
+                .mixer
+                .push_timed(domain_channel, &samples, timestamp_ms);
+        } else {
+            guard.mixer.push(domain_channel, &samples, timestamp_ms);
+        }
         let frames = guard.mixer.drain();
         let events = transcribe_frames(&mut guard, &frames, sample_rate);
         store_and_enqueue(&mut guard, events);
@@ -6062,6 +6068,56 @@ mod tests {
                 .is_empty()
         );
         assert!(core.list_speakers("m1".into()).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn echo_is_attributed_to_system_but_both_original_tracks_survive() {
+        let root = std::env::temp_dir().join(format!("mr-ffi-echo-{}", now_ms()));
+        let core = MeetingCore::with_data_root(root.to_string_lossy().into_owned());
+        assert!(
+            core.start_recording("echo".into(), String::new())
+                .is_empty()
+        );
+        core.set_system_audio_expected(true);
+        let mut seed = 12_u32;
+        let system: Vec<i16> = (0..6400)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed as i32 >> 19) as i16
+            })
+            .collect();
+        let mut mic = vec![0; 800];
+        mic.extend_from_slice(&system[..5600]);
+        for (i, (a, b)) in mic
+            .as_chunks::<1600>()
+            .0
+            .iter()
+            .zip(system.as_chunks::<1600>().0)
+            .enumerate()
+        {
+            for (channel, block) in [(FfiAudioChannel::Mic, a), (FfiAudioChannel::System, b)] {
+                let pcm = block.iter().flat_map(|x| x.to_le_bytes()).collect();
+                assert!(
+                    core.ingest_audio_chunk(channel, pcm, 16_000, i as u64 * 100)
+                        .is_empty()
+                );
+            }
+        }
+        let live = core.drain_live_captions();
+        assert!(!live.is_empty());
+        assert!(live.iter().all(|e| e.channel == "system"));
+        assert!(core.stop_recording().is_empty());
+        for (channel, expected) in [("mic", mic), ("system", system)] {
+            let fragment = core.segment_audio("echo".into(), channel.into(), 0, 400);
+            assert_eq!(
+                fragment.pcm,
+                expected
+                    .into_iter()
+                    .flat_map(i16::to_le_bytes)
+                    .collect::<Vec<_>>()
+            );
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -42,6 +42,19 @@ pub struct RebuildParams {
     pub system_speaker_name: String,
 }
 
+// list_chunks возвращает манифест по каналу и порядковому номеру.
+fn tracks_continuous(chunks: &[storage::ManifestChunk]) -> bool {
+    chunks.iter().all(|c| c.sample_rate == 16_000)
+        && chunks.windows(2).all(|w| {
+            w[0].channel != w[1].channel
+                || w[1]
+                    .timestamp_ms
+                    .checked_sub(w[0].timestamp_ms)
+                    .and_then(|ms| ms.checked_mul(16))
+                    == Some(u64::from(w[0].frame_count))
+        })
+}
+
 /// Начало дорожки в общем времени записи; нет чанков — ноль.
 fn track_start(
     store: &AudioManifestStore,
@@ -76,7 +89,7 @@ const PROGRESS_STEPS: u32 = 100;
 pub fn run_rebuild(params: RebuildParams, handle: &JobHandle) -> Result<(), String> {
     let mut store = AudioManifestStore::open(&params.data_root).map_err(|e| e.to_string())?;
 
-    let mic = store
+    let mut mic = store
         .read_session_pcm(&params.meeting_id, AudioChannel::Mic)
         .map_err(|e| e.to_string())?;
     let system = store
@@ -108,10 +121,30 @@ pub fn run_rebuild(params: RebuildParams, handle: &JobHandle) -> Result<(), Stri
     // секунду относительно другой.
     let mic_start = track_start(&store, &params.meeting_id, AudioChannel::Mic)?;
     let system_start = track_start(&store, &params.meeting_id, AudioChannel::System)?;
+    // read_session_pcm склеивает чанки. При разрывах это уже не общая шкала.
+    if !mic.is_empty()
+        && !system.is_empty()
+        && store
+            .channel_clock_unified(&params.meeting_id)
+            .map_err(|e| e.to_string())?
+            == Some(true)
+    {
+        let chunks = store
+            .list_chunks(&params.meeting_id)
+            .map_err(|e| e.to_string())?;
+        if tracks_continuous(&chunks)
+            && !session::suppress_echo(&mut mic, mic_start, &system, system_start, || {
+                handle.is_cancelled()
+            })
+        {
+            return Err("cancelled".into());
+        }
+    }
     let mic_segments = shift(
         transcribe_track(&mut *transcriber, &mic, handle, 0.0)?,
         mic_start,
     );
+    transcriber.set_system_track(true);
     let system_segments = shift(
         transcribe_track(&mut *transcriber, &system, handle, TRANSCRIBE_SHARE / 2.0)?,
         system_start,
@@ -416,5 +449,31 @@ mod tests {
         let original = vec![TranscriptSegment::new(10, 20, "реплика")];
 
         assert_eq!(shift(original.clone(), 0), original);
+    }
+
+    #[test]
+    fn echo_requires_continuous_pcm_on_each_track() {
+        use domain::AudioChannel::{Mic, System};
+        let chunk = |channel, timestamp_ms| storage::ManifestChunk {
+            session_id: String::new(),
+            channel,
+            seq: 0,
+            path: Default::default(),
+            sample_rate: 16_000,
+            frame_count: 1600,
+            timestamp_ms,
+        };
+        let mut chunks = [
+            chunk(Mic, 60),
+            chunk(Mic, 160),
+            chunk(System, 1807),
+            chunk(System, 1907),
+        ];
+        assert!(super::tracks_continuous(&chunks));
+        chunks[3].timestamp_ms += 1;
+        assert!(!super::tracks_continuous(&chunks));
+        chunks[3].timestamp_ms -= 1;
+        chunks[0].sample_rate = 48_000;
+        assert!(!super::tracks_continuous(&chunks));
     }
 }

@@ -38,6 +38,10 @@ impl std::error::Error for BatchTranscribeError {}
 
 /// Распознавание всего аудио сессии разом.
 pub trait BatchTranscriber: Send {
+    /// На системной дорожке пустое окно после цифровой тишины можно
+    /// повторить. Для микрофона повтор усиливает ошибки на фоновом шуме.
+    fn set_system_track(&mut self, _system: bool) {}
+
     /// Прогресс от 0.0 до 1.0; возврат `false` останавливает проход.
     fn transcribe_all(
         &mut self,
