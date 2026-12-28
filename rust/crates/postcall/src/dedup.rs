@@ -566,7 +566,7 @@ fn edit_distance(left: &[String], right: &[String]) -> usize {
 ///
 /// «ё» приводится к «е»: Whisper пишет её то так, то так, и разница в
 /// одну букву стоила бы целого слова.
-fn words(text: &str) -> Vec<String> {
+pub(crate) fn words(text: &str) -> Vec<String> {
     text.split_whitespace()
         .map(|word| {
             word.chars()

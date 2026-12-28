@@ -13,10 +13,10 @@ enum ButtonRole {
 
     fileprivate var foreground: Color {
         switch self {
-        case .primary: Theme.textPrimary
+        case .primary: Theme.textOnStatus
         case .secondary: Theme.textPrimary
         case .tertiary: Theme.textSecondary
-        case .destructive: Theme.textPrimary
+        case .destructive: Theme.textOnStatus
         }
     }
 
@@ -44,10 +44,11 @@ struct ThemedButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(Theme.Text.body)
+            .font(Theme.Text.navigation)
             .foregroundStyle(isEnabled ? role.foreground : Theme.textDisabled)
             .padding(.horizontal, Theme.Space.sm)
             .padding(.vertical, Theme.Space.xs)
+            .frame(minHeight: 37)
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.md)
                     .fill(role.background)

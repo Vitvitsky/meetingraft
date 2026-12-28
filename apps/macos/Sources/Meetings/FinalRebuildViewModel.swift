@@ -3,7 +3,8 @@ import Observation
 
 /// Контракт пересбора Final для presentation-модели и тестов.
 protocol FinalRebuildCoreProviding: AnyObject {
-    func startFinalRebuild(meetingId: String) -> String
+    func rebuildEngine(language: String, recognizer: String) -> String
+    func rebuildTranscript(meetingId: String, language: String, model: String, recognizer: String, polish: Bool) -> String
     func finalRebuildProgress(jobId: String) -> FfiRebuildProgress
     func cancelFinalRebuild(jobId: String)
     func activeFinalRebuild(meetingId: String) -> String
@@ -51,12 +52,22 @@ final class FinalRebuildViewModel {
         startPolling()
     }
 
-    func start(meetingId: String) {
+    func label(language: SpeechLanguage, store: ProviderSettingsStore) -> String {
+        let code = core.rebuildEngine(language: language.rawValue, recognizer: store.recognizer(for: language).rawValue)
+        switch code {
+        case "gigaam": return PostCallRecognizer.gigaam.displayName
+        case "whisper": return store.finalModel == .auto ? "Whisper · " + String(localized: "Best installed") : store.finalModel.displayName
+        default: return String(localized: "Selected recognizer is unavailable")
+        }
+    }
+
+    func start(meetingId: String, language: SpeechLanguage, store: ProviderSettingsStore) {
         guard !isRunning else { return }
         errorMessage = ""
         provenance = ""
         fraction = 0
-        jobId = core.startFinalRebuild(meetingId: meetingId)
+        jobId = core.rebuildTranscript(meetingId: meetingId, language: language.rawValue, model: store.finalModel.rawValue, recognizer: store.recognizer(for: language).rawValue, polish: store.canPolish && store.polish)
+        if jobId.isEmpty { state = "failed"; return }
         state = "queued"
         startPolling()
     }

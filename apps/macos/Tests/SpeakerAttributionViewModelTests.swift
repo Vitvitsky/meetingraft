@@ -3,6 +3,19 @@ import XCTest
 
 @MainActor
 final class SpeakerAttributionViewModelTests: XCTestCase {
+    func testChannelAndQueryAreCombinedWithoutRemovingSegments() {
+        let core = AttributionCoreSpy(speakers: [], segments: [
+            segment(0, channel: "mic", text: "Test"),
+            segment(1, channel: "system", text: "test"),
+            segment(2, channel: "mic", text: "other"),
+        ])
+        let model = SpeakerAttributionViewModel(core: core)
+        model.load(meetingId: "m1", version: 1)
+        XCTAssertEqual(model.filteredSegments(" test ", channel: "mic").map(\.index), [0])
+        XCTAssertEqual(model.filteredSegments("", channel: "system").map(\.index), [1])
+        XCTAssertEqual(model.filteredSegments("").count, 3)
+    }
+
     // MARK: - Строки экрана
 
     func testRowsCarryStatsAndUseCurrentSpeakerName() {

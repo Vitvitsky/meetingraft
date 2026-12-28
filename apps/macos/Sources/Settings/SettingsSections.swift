@@ -9,8 +9,8 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case general
     case audio
     case sttEngine
-    case translation
     case llm
+    case translation
     case backend
     case data
 
@@ -22,9 +22,9 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .general: String(localized: "General")
         case .audio: String(localized: "Audio")
-        case .sttEngine: String(localized: "Speech recognition")
+        case .sttEngine: String(localized: "Transcription")
         case .translation: String(localized: "Translation")
-        case .llm: String(localized: "AI providers")
+        case .llm: String(localized: "Post-processing")
         case .backend: String(localized: "Backend")
         case .data: String(localized: "Data & storage")
         }
@@ -53,21 +53,6 @@ struct GeneralSettingsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.md) {
             SettingsRow(
-                title: String(localized: "Session language"),
-                caption: String(localized: "Primary recognition language. Russian by default.")
-            ) {
-                Picker("", selection: Bindable(languageStore).primary) {
-                    ForEach(languageStore.allowed) { language in
-                        Text(language.displayName).tag(language)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 160)
-            }
-
-            Divider().overlay(Theme.borderSubtle)
-
-            SettingsRow(
                 title: String(localized: "Appearance"),
                 caption: String(localized: "System follows the macOS setting.")
             ) {
@@ -78,21 +63,6 @@ struct GeneralSettingsSection: View {
                 }
                 .labelsHidden()
                 .frame(width: 160)
-            }
-
-            Divider().overlay(Theme.borderSubtle)
-
-            VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                Text("Recognized languages")
-                    .font(Theme.Text.body)
-                HStack(spacing: Theme.Space.xs) {
-                    ForEach(SpeechLanguage.allCases) { language in
-                        Chip(
-                            text: language.rawValue.uppercased(),
-                            isSelected: language == languageStore.primary
-                        )
-                    }
-                }
             }
 
             Divider().overlay(Theme.borderSubtle)

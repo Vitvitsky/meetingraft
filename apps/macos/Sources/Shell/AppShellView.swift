@@ -8,7 +8,8 @@ struct AppShellView: View {
     @Environment(SessionLanguageStore.self) private var languageStore
     @Environment(TranslationSettingsStore.self) private var translationStore
     @Environment(ProviderSettingsStore.self) private var providerStore
-    @State private var selection: AppDestination? = .meetings
+    @State private var selection: AppDestination = .meetings
+    @State private var completedMeeting: FfiMeetingSummary?
     @State private var captionsViewModel: LiveCaptionsViewModel
     @State private var captureCoordinator: AudioCaptureCoordinator
     @State private var glossaryViewModel: GlossaryViewModel
@@ -37,27 +38,19 @@ struct AppShellView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            SidebarView(selection: $selection)
-        } detail: {
-            switch selection ?? .meetings {
-            case .liveCaptions:
-                LiveCaptionsView(
-                    viewModel: captionsViewModel,
-                    capture: captureCoordinator,
-                    primaryLanguage: languageStore.primary
-                )
-            case .meetings:
-                MeetingsListView(viewModel: meetingsViewModel, core: core)
-            case .glossary:
-                GlossaryView(
-                    viewModel: glossaryViewModel,
-                    liveSessionId: captureCoordinator.isRecording ? captureCoordinator.sessionId : nil
-                )
+        VStack(spacing: 0) {
+            titleBar
+            Divider().overlay(Theme.outline)
+            HStack(spacing: 0) {
+                SidebarView(selection: $selection, isRecording: captureCoordinator.isRecording)
+                Divider().overlay(Theme.outline)
+                content.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            Divider().overlay(Theme.outline)
+            footer
         }
-        // Оболочка окна переведена на токены (ТЗ редизайна, D1, шаг 3).
-        // Тема идёт из настроек; `nil` означает системную.
+        .ignoresSafeArea(.container, edges: .top)
+        .tint(Theme.accent)
         .background(Theme.surfaceRoot)
         .background(
             TranslationHostView(
@@ -71,22 +64,8 @@ struct AppShellView: View {
         // внизу экрана просто некуда поместиться.
         .frame(minWidth: 880, minHeight: 560)
         .preferredColorScheme(appearanceStore.colorScheme)
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Picker("Language", selection: Bindable(languageStore).primary) {
-                    ForEach(languageStore.allowed) { language in
-                        Text(language.displayName).tag(language)
-                    }
-                }
-                .frame(width: 140)
-                // Демо-поток остался только в меню Session: витрине
-                // продукта не место кнопке для разработчика, и она делила
-                // ⌘R с настоящей записью.
-                Button("Start Live", systemImage: "mic.fill") {
-                    startLiveSession()
-                }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
-            }
+        .onChange(of: selection) { _, destination in
+            if destination != .meetings { completedMeeting = nil }
         }
         .focusedValue(\.startCaptions) {
             startDemoCaptions()
@@ -110,6 +89,13 @@ struct AppShellView: View {
         // можно поменять посреди сессии, и решение должно пересчитаться.
         .onChange(of: captureCoordinator.isRecording) { _, isRecording in
             recordingBridge.setRecording(isRecording)
+            if !isRecording, selection == .liveCaptions, captureCoordinator.lastError == nil,
+               captionsViewModel.agendaError.isEmpty, let id = captureCoordinator.sessionId
+            {
+                meetingsViewModel.reload()
+                completedMeeting = meetingsViewModel.meetings.first { $0.id == id }
+                selection = .meetings
+            }
             applyPresence()
         }
         .onAppear {
@@ -174,6 +160,106 @@ struct AppShellView: View {
         } message: {
             Text(captureCoordinator.lastError ?? "")
         }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch selection {
+        case .liveCaptions:
+            LiveCaptionsView(
+                viewModel: captionsViewModel,
+                capture: captureCoordinator,
+                primaryLanguage: languageStore.primary
+            )
+        case .meetings:
+            MeetingsListView(viewModel: meetingsViewModel, core: core, isRecording: captureCoordinator.isRecording, selectedMeeting: $completedMeeting) {
+                selection = .liveCaptions
+            }
+        case .glossary:
+            GlossaryView(
+                viewModel: glossaryViewModel,
+                liveSessionId: captureCoordinator.isRecording ? captureCoordinator.sessionId : nil
+            )
+        }
+    }
+
+    private var titleBar: some View {
+        HStack(spacing: Theme.Space.md) {
+            HStack {
+                Image(systemName: "waveform").foregroundStyle(Theme.accent)
+                Text("MeetingRaft").bold()
+                Spacer()
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(WindowDragGesture())
+            if selection != .liveCaptions {
+                Button {
+                    if captureCoordinator.isRecording {
+                        selection = .liveCaptions
+                    } else {
+                        startLiveSession()
+                    }
+                } label: {
+                    if captureCoordinator.isRecording {
+                        Label("Recording", systemImage: "record.circle.fill").foregroundStyle(Theme.error)
+                    } else {
+                        Label("Start recording", systemImage: "mic").foregroundStyle(Theme.accent)
+                    }
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+            }
+            Menu {
+                ForEach(AppDestination.allCases) { destination in
+                    Button(destination.title, systemImage: destination.systemImage) {
+                        selection = destination
+                    }
+                }
+                Divider()
+                SettingsLink { Label("Settings", systemImage: "gearshape") }
+            } label: {
+                Label("Menu", systemImage: "line.3.horizontal")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+        }
+        .font(Theme.Text.navigation)
+        .foregroundStyle(Theme.textPrimary)
+        .padding(.leading, Theme.Layout.windowControls)
+        .padding(.trailing, Theme.Space.section)
+        .frame(height: Theme.Layout.header)
+        .background(Theme.titleBar)
+    }
+
+    private var footer: some View {
+        HStack(spacing: Theme.Space.md) {
+            Label("Local storage", systemImage: "internaldrive")
+            Spacer()
+            Picker("Language", selection: Bindable(languageStore).primary) {
+                ForEach(languageStore.allowed) { language in
+                    Text(language.displayName).tag(language)
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+            Menu {
+                Picker("Appearance", selection: Bindable(appearanceStore).preference) {
+                    ForEach(AppearancePreference.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }.pickerStyle(.inline)
+            } label: {
+                Label(appearanceStore.preference.title, systemImage: "circle.lefthalf.filled")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Appearance")
+        }
+        .font(Theme.Text.body)
+        .foregroundStyle(Theme.textSecondary)
+        .padding(.horizontal, Theme.Space.section)
+        .frame(height: Theme.Layout.footer)
+        .background(Theme.footer)
     }
 
     /// Старт или остановка записи из строки меню.

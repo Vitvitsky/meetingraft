@@ -13,9 +13,9 @@ enum AppDestination: String, Hashable, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .liveCaptions: "Live Captions"
-        case .meetings: "Meetings"
-        case .glossary: "Glossary"
+        case .liveCaptions: String(localized: "Captions")
+        case .meetings: String(localized: "Meetings")
+        case .glossary: String(localized: "Glossary")
         }
     }
 

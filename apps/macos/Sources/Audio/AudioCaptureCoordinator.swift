@@ -158,7 +158,7 @@ final class AudioCaptureCoordinator {
     }
 
     /// Старт recording: permission → Rust session → taps.
-    func startRecording() async {
+    func startRecording(meetingTitle: String = "") async {
         guard !isRecording, !starting else { return }
         starting = true
         defer { starting = false }
@@ -199,7 +199,8 @@ final class AudioCaptureCoordinator {
         timer.step("system_prepare")
 
         let id = UUID().uuidString
-        let title = MeetingTitle.forNewMeeting()
+        let trimmed = meetingTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = trimmed.isEmpty ? MeetingTitle.forNewMeeting() : trimmed
         let err = allowMock
             ? core.startRecording(sessionId: id, title: title)
             : core.startVerifiedRecording(sessionId: id, title: title)

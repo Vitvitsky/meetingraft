@@ -25,6 +25,7 @@ use postcall::{
     occurrences_to_edit, plan_edit, promotable_term, reattach_edits, render_brief,
     render_follow_up,
 };
+mod model_catalog;
 mod rebuild;
 
 use postcall::{RebuildJobs, ThreadSpawner, diff_words, render_segments, speaker_stats};
@@ -2849,38 +2850,52 @@ impl MeetingCore {
         mic_speaker_name: String,
         system_speaker_name: String,
     ) -> String {
-        self.start_rebuild(meeting_id, mic_speaker_name, system_speaker_name)
+        self.start_rebuild(meeting_id, mic_speaker_name, system_speaker_name, None)
     }
 
     pub fn start_final_rebuild(&self, meeting_id: String) -> String {
-        self.start_rebuild(meeting_id, "You".to_string(), "Others".to_string())
+        self.start_rebuild(meeting_id, "You".to_string(), "Others".to_string(), None)
     }
 
-    fn start_rebuild(
+    /// Предпросмотр использует тот же выбор, что и пакетный проход.
+    pub fn rebuild_engine(&self, language: String, recognizer: String) -> String {
+        let Some(primary) = SpeechLanguage::from_code(&language) else {
+            return String::new();
+        };
+        let Some(preference) = PostCallRecognizer::from_code(&recognizer) else {
+            return String::new();
+        };
+        match stt::decide_batch_engine(preference, primary, self.gigaam_model_ready()) {
+            Ok(decision) => match decision.engine {
+                stt::BatchEngine::Whisper => "whisper".into(),
+                stt::BatchEngine::Gigaam => "gigaam".into(),
+            },
+            Err(_) => String::new(),
+        }
+    }
+
+    /// Язык и модель относятся только к этой задаче. Не трогаем
+    /// работающие субтитры и не наследуем язык другой встречи.
+    pub fn rebuild_transcript(
         &self,
         meeting_id: String,
-        mic_speaker_name: String,
-        system_speaker_name: String,
+        language: String,
+        model: String,
+        recognizer: String,
+        polish: bool,
     ) -> String {
-        let guard = self.inner.lock().expect("meeting core poisoned");
-        let params = rebuild::RebuildParams {
-            data_root: guard.data_root.clone(),
-            meeting_id: meeting_id.clone(),
-            policy: guard.language_policy.clone(),
-            post_call_model: guard.post_call_whisper_model.clone(),
-            recognizer: guard.post_call_recognizer,
-            llm_engine: normalize_llm_engine(&guard.llm_engine).to_owned(),
-            llm_base_url: guard.llm_base_url.clone(),
-            llm_model_id: guard.llm_model_id.clone(),
-            mic_speaker_name,
-            system_speaker_name,
+        let Some(primary) = SpeechLanguage::from_code(&language) else {
+            return String::new();
         };
-        drop(guard);
-
-        let job_id = Uuid::new_v4().to_string();
-        self.jobs.start(job_id, meeting_id, move |handle| {
-            rebuild::run_rebuild(params, handle)
-        })
+        let Some(engine) = PostCallRecognizer::from_code(&recognizer) else {
+            return String::new();
+        };
+        self.start_rebuild(
+            meeting_id,
+            "You".into(),
+            "Others".into(),
+            Some((LanguagePolicy::with_primary(primary), model, engine, polish)),
+        )
     }
 
     /// Состояние прохода; пустой `state` — задачи с таким id нет.
@@ -3000,6 +3015,86 @@ impl MeetingCore {
         .err()
         .map(|error| error.to_string())
         .unwrap_or_default()
+    }
+
+    /// Заметки ведущего не зависят от версии распознавания. Сохраняются
+    /// как отдельные локальные итоги и удаляются вместе со встречей.
+    pub fn save_agenda(&self, meeting_id: String, markdown: String) -> String {
+        if markdown.trim().is_empty() {
+            return "Пустая повестка".into();
+        }
+        let mut guard = self.inner.lock().expect("meeting core poisoned");
+        let mut artifact = make_artifact(&meeting_id, ArtifactKind::Brief, &markdown, now_ms());
+        artifact.template_id = "manual.agenda".into();
+        artifact.id = Uuid::new_v4().to_string();
+        write_store(&mut guard, |store| store.insert_artifact(&artifact))
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default()
+    }
+
+    /// Разовый запрос к выбранному облаку. Проверяем, что с подтверждения
+    /// текст не изменился. Ключ в состоянии ядра не сохраняется.
+    pub fn generate_cloud_artifact(
+        &self,
+        source: FfiFinalTranscript,
+        kind: FfiArtifactKind,
+        provider: String,
+        model: String,
+        api_key: String,
+    ) -> FfiGenerateArtifactResult {
+        let fail = |error: String| FfiGenerateArtifactResult {
+            artifact: empty_artifact(),
+            error,
+        };
+        let guard = self.inner.lock().expect("meeting core poisoned");
+        let transcript = match read_store(&guard, |store| {
+            store.get_final_transcript(&source.meeting_id)
+        }) {
+            Ok(Some(current))
+                if current.version == source.version
+                    && current.body_markdown == source.body_markdown
+                    && !source.body_markdown.trim().is_empty() =>
+            {
+                current
+            }
+            _ => {
+                return fail(
+                    "Расшифровка изменилась или недоступна. Откройте встречу заново".into(),
+                );
+            }
+        };
+        let primary = guard.language_policy.primary;
+        drop(guard);
+        let (kind, (system, user)) = match kind {
+            FfiArtifactKind::Brief => (
+                ArtifactKind::Brief,
+                brief_prompts(&source.body_markdown, primary),
+            ),
+            FfiArtifactKind::FollowUp => (
+                ArtifactKind::FollowUp,
+                follow_up_prompts(&source.body_markdown, primary),
+            ),
+        };
+        let body =
+            match postcall::cloud::cloud_completion(&provider, &model, &api_key, &system, &user) {
+                Ok(body) => body,
+                Err(error) => return fail(error),
+            };
+        let template = format!("cloud.{provider}.{model}");
+        let mut guard = self.inner.lock().expect("meeting core poisoned");
+        store_generated_artifact(
+            &mut guard,
+            &source.meeting_id,
+            GeneratedArtifact {
+                kind,
+                body: &body,
+                generated_at_ms: now_ms(),
+                template_id: Some(&template),
+                source: &transcript,
+                note: None,
+            },
+        )
     }
 
     /// Сгенерировать и сохранить локальный артефакт из final transcript.
@@ -3357,6 +3452,48 @@ impl MeetingCore {
     }
 }
 
+impl MeetingCore {
+    fn start_rebuild(
+        &self,
+        meeting_id: String,
+        mic_speaker_name: String,
+        system_speaker_name: String,
+        options: Option<(LanguagePolicy, String, PostCallRecognizer, bool)>,
+    ) -> String {
+        let guard = self.inner.lock().expect("meeting core poisoned");
+        let (policy, post_call_model, recognizer, polish) = options.unwrap_or_else(|| {
+            (
+                guard.language_policy.clone(),
+                guard.post_call_whisper_model.clone(),
+                guard.post_call_recognizer,
+                true,
+            )
+        });
+        let params = rebuild::RebuildParams {
+            data_root: guard.data_root.clone(),
+            meeting_id: meeting_id.clone(),
+            policy,
+            post_call_model,
+            recognizer,
+            llm_engine: if polish {
+                normalize_llm_engine(&guard.llm_engine).to_owned()
+            } else {
+                "builtin_templates".into()
+            },
+            llm_base_url: guard.llm_base_url.clone(),
+            llm_model_id: guard.llm_model_id.clone(),
+            mic_speaker_name,
+            system_speaker_name,
+        };
+        drop(guard);
+
+        let job_id = Uuid::new_v4().to_string();
+        self.jobs.start(job_id, meeting_id, move |handle| {
+            rebuild::run_rebuild(params, handle)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3432,7 +3569,17 @@ mod tests {
         }
 
         let core = MeetingCore::with_data_root(root.to_string_lossy().into_owned());
-        let job_id = core.start_final_rebuild(meeting_id.clone());
+        assert!(core.set_session_language("ru".into()).is_empty());
+        assert!(core.set_post_call_recognizer("gigaam".into()).is_empty());
+        let job_id = core.rebuild_transcript(
+            meeting_id.clone(),
+            "en".into(),
+            "auto".into(),
+            "whisper".into(),
+            false,
+        );
+        assert_eq!(core.session_language(), "ru");
+        assert_eq!(core.post_call_recognizer(), "gigaam");
         assert!(!job_id.is_empty());
 
         let mut progress = core.final_rebuild_progress(job_id.clone());
@@ -6151,6 +6298,29 @@ mod tests {
             "ожидалась ошибка записи хвоста, получено: {error:?}"
         );
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cloud_requires_the_exact_approved_source_and_agenda_stays_separate() {
+        let (root, id, core) = seed_and_generate("explicit-cloud");
+        let mut source = core.get_final_transcript(id.clone());
+        source.body_markdown.push_str("changed");
+        let result = core.generate_cloud_artifact(
+            source,
+            FfiArtifactKind::Brief,
+            "invalid".into(),
+            "m".into(),
+            String::new(),
+        );
+        assert!(result.error.contains("изменилась"));
+        assert!(core.list_artifacts(id.clone()).is_empty());
+        assert!(!core.save_agenda(id.clone(), "  ".into()).is_empty());
+        assert!(core.save_agenda(id.clone(), "## Задачи".into()).is_empty());
+        let items = core.list_artifacts(id);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].template_id, "manual.agenda");
+        assert_eq!(items[0].source_version, 0);
         let _ = std::fs::remove_dir_all(&root);
     }
 

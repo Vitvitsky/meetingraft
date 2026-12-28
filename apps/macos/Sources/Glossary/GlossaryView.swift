@@ -18,28 +18,26 @@ struct GlossaryView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            scopeBar
-            Divider().overlay(Theme.borderSubtle)
-            termList
-        }
-        .background(Theme.surfaceRoot)
-        .navigationTitle("Glossary")
-        .searchable(
-            text: $viewModel.query,
-            placement: .toolbar,
-            prompt: Text("Search terms")
-        )
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
+        VStack(spacing: Theme.Space.md) {
+            PageTitle("Glossary") {
                 Button("Import CSV", systemImage: "square.and.arrow.down") {
                     isImportPresented = true
                 }
-                Button("Add", systemImage: "plus") {
+                .buttonStyle(.themedSecondary)
+                Button("Add term", systemImage: "plus") {
                     editorDraft = GlossaryEditorDraft()
                 }
+                .buttonStyle(.themedPrimary)
             }
+            SearchBox(prompt: String(localized: "Search terms"), query: $viewModel.query)
+            scopeBar
+            termList
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .outlinedPanel()
         }
+        .padding(Theme.Space.page)
+        .background(Theme.surfaceRoot)
         .onAppear {
             viewModel.reload()
         }
@@ -112,9 +110,6 @@ struct GlossaryView: View {
             }
             Spacer()
         }
-        .padding(.horizontal, Theme.Space.md)
-        .padding(.vertical, Theme.Space.xs)
-        .background(Theme.surface)
     }
 
     // MARK: - Термины
@@ -168,13 +163,13 @@ struct GlossaryView: View {
             VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                 HStack(spacing: Theme.Space.xs) {
                     Text(term.surface)
-                        .font(Theme.Text.body)
+                        .font(Theme.Text.bodyLarge)
                         .foregroundStyle(Theme.textSecondary)
                     Image(systemName: "arrow.right")
                         .font(Theme.Text.caption)
                         .foregroundStyle(Theme.textTertiary)
                     Text(term.canonical)
-                        .font(Theme.Text.body.weight(.semibold))
+                        .font(Theme.Text.row)
                         .foregroundStyle(Theme.textPrimary)
                 }
                 Text(scopeDescription(term))
@@ -183,6 +178,12 @@ struct GlossaryView: View {
             }
             Spacer()
             Chip(text: term.language.uppercased())
+            if viewModel.canEdit(term, liveSessionId: liveSessionId) {
+                Button("Edit", systemImage: "pencil") {
+                    editorDraft = GlossaryEditorDraft(term: term)
+                }
+                .buttonStyle(.themedIcon)
+            }
         }
         .padding(.vertical, Theme.Space.xxs)
         .contentShape(Rectangle())
@@ -191,8 +192,7 @@ struct GlossaryView: View {
                 editorDraft = GlossaryEditorDraft(term: term)
             }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(term.surface) → \(term.canonical), \(term.language.uppercased())")
+        .accessibilityElement(children: .contain)
     }
 
     private func scopeDescription(_ term: FfiGlossaryTerm) -> String {

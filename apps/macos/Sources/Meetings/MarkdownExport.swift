@@ -2,6 +2,7 @@ import Foundation
 
 enum MarkdownExportKind: String {
     case final
+    case agenda
     case brief
     case followUp = "follow-up"
 }

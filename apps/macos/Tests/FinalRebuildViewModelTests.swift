@@ -21,13 +21,29 @@ final class FinalRebuildViewModelTests: XCTestCase {
         )
     }
 
+    func testEnglishOverridesRussianEngineOnlyForThisRebuild() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ProviderSettingsStore(defaults: defaults)
+        store.finalModel = .largeV3Turbo
+        store.postCallRecognizer = .gigaam
+        store.polish = true
+        let core = RebuildCoreSpy()
+        let vm = FinalRebuildViewModel(core: core)
+        vm.start(meetingId: "m1", language: .en, store: store)
+        XCTAssertEqual(core.lastSettings, "en/large-v3-turbo/whisper/false")
+        XCTAssertEqual(store.postCallRecognizer, .gigaam)
+        vm.stopPolling()
+    }
+
     func testStartAsksCoreAndTracksJob() {
         let core = RebuildCoreSpy()
         core.startedJobId = "j1"
         core.progressToReturn = progress(state: "running", done: 40)
         let viewModel = FinalRebuildViewModel(core: core)
 
-        viewModel.start(meetingId: "m1")
+        viewModel.start(meetingId: "m1", language: .ru, store: ProviderSettingsStore())
         viewModel.refresh()
 
         XCTAssertEqual(core.startCalls, ["m1"])
@@ -41,7 +57,7 @@ final class FinalRebuildViewModelTests: XCTestCase {
         let core = RebuildCoreSpy()
         core.startedJobId = "j1"
         let viewModel = FinalRebuildViewModel(core: core)
-        viewModel.start(meetingId: "m1")
+        viewModel.start(meetingId: "m1", language: .ru, store: ProviderSettingsStore())
 
         core.progressToReturn = progress(state: "running", note: "re-ASR large-v3")
         viewModel.refresh()
@@ -56,7 +72,7 @@ final class FinalRebuildViewModelTests: XCTestCase {
         let core = RebuildCoreSpy()
         core.startedJobId = "j1"
         let viewModel = FinalRebuildViewModel(core: core)
-        viewModel.start(meetingId: "m1")
+        viewModel.start(meetingId: "m1", language: .ru, store: ProviderSettingsStore())
 
         core.progressToReturn = progress(state: "failed", error: "модель не скачана", note: "x")
         viewModel.refresh()
@@ -72,7 +88,7 @@ final class FinalRebuildViewModelTests: XCTestCase {
         let core = RebuildCoreSpy()
         core.startedJobId = "j1"
         let viewModel = FinalRebuildViewModel(core: core)
-        viewModel.start(meetingId: "m1")
+        viewModel.start(meetingId: "m1", language: .ru, store: ProviderSettingsStore())
 
         core.progressToReturn = progress(state: "cancelled")
         viewModel.refresh()
@@ -85,7 +101,7 @@ final class FinalRebuildViewModelTests: XCTestCase {
         let core = RebuildCoreSpy()
         core.startedJobId = "j1"
         let viewModel = FinalRebuildViewModel(core: core)
-        viewModel.start(meetingId: "m1")
+        viewModel.start(meetingId: "m1", language: .ru, store: ProviderSettingsStore())
 
         viewModel.cancel()
 
@@ -122,10 +138,10 @@ final class FinalRebuildViewModelTests: XCTestCase {
         core.startedJobId = "j1"
         core.progressToReturn = progress(state: "running")
         let viewModel = FinalRebuildViewModel(core: core)
-        viewModel.start(meetingId: "m1")
+        viewModel.start(meetingId: "m1", language: .ru, store: ProviderSettingsStore())
         viewModel.refresh()
 
-        viewModel.start(meetingId: "m1")
+        viewModel.start(meetingId: "m1", language: .ru, store: ProviderSettingsStore())
 
         XCTAssertEqual(core.startCalls, ["m1"], "второй запуск не должен уйти в ядро")
     }
@@ -135,7 +151,7 @@ final class FinalRebuildViewModelTests: XCTestCase {
         core.startedJobId = "j1"
         core.progressToReturn = progress(state: "queued", done: 0, total: 0)
         let viewModel = FinalRebuildViewModel(core: core)
-        viewModel.start(meetingId: "m1")
+        viewModel.start(meetingId: "m1", language: .ru, store: ProviderSettingsStore())
 
         viewModel.refresh()
 
@@ -153,7 +169,10 @@ private final class RebuildCoreSpy: FinalRebuildCoreProviding {
     private(set) var startCalls: [String] = []
     private(set) var cancelCalls: [String] = []
 
-    func startFinalRebuild(meetingId: String) -> String {
+    func rebuildEngine(language _: String, recognizer: String) -> String { recognizer }
+    var lastSettings = ""
+    func rebuildTranscript(meetingId: String, language: String, model: String, recognizer: String, polish: Bool) -> String {
+        lastSettings = [language, model, recognizer, String(polish)].joined(separator: "/")
         startCalls.append(meetingId)
         return startedJobId
     }

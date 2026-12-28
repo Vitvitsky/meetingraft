@@ -1,9 +1,11 @@
 //! Локальная сборка post-call транскриптов и артефактов.
 
 mod assemble;
+pub mod cloud;
 mod corrections;
 mod dedup;
 mod diff;
+mod echo_merge;
 mod edit_service;
 mod edits;
 mod jobs;
@@ -26,6 +28,7 @@ pub use dedup::{
     word_similarity,
 };
 pub use diff::{DiffOp, DiffSpan, diff_words};
+pub use echo_merge::remove_mic_echo;
 pub use edit_service::{EditOutcome, occurrences_to_edit, plan_edit};
 pub use edits::reattach_edits;
 pub use jobs::{
@@ -34,6 +37,7 @@ pub use jobs::{
 };
 pub use llm::{LlmClient, LlmError, NullLlmClient};
 pub use llm_http::{OllamaNativeClient, OpenAiCompatLlmClient};
+pub use local_http::validate as validate_local_model_url;
 pub use merge::{merge_channels, render_segments};
 pub use polish::{
     DEFAULT_BATCH_SIZE, PolishReport, format_batch, parse_polished, polish_prompts, polish_segments,
