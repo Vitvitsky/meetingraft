@@ -38,6 +38,8 @@ struct Document {
     title: String,
     body: String,
     stale: bool,
+    playback: Option<u32>,
+    template: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -116,6 +118,8 @@ fn read_detail(
             title: format!("Расшифровка · v{}", t.version),
             body: t.body_markdown,
             stale: false,
+            playback: None,
+            template: None,
         })
         .collect();
     for a in snapshot.artifacts(id)?.into_iter().rev() {
@@ -125,7 +129,16 @@ fn read_detail(
         };
         let source = a.source_version.zip(a.source_fingerprint);
         let stale = source.is_some() && latest.is_some() && source != latest;
+        let playback = source.as_ref().and_then(|(v, fp)| {
+            documents
+                .iter()
+                .find(|d| d.version == Some(*v) && d.fingerprint.as_ref() == Some(fp))
+                .and_then(|d| d.version)
+        });
         documents.push(Document {
+            playback: playback
+                .filter(|_| a.kind == ArtifactKind::Brief && a.body_markdown.contains(" · #")),
+            template: Some(a.template_id),
             artifact: Some(a.id),
             fingerprint: None,
             created: Some(a.created_at_ms),
@@ -160,6 +173,8 @@ fn read_detail(
             title: "Живые субтитры".into(),
             body,
             stale: false,
+            playback: None,
+            template: None,
         });
     }
     Ok(Detail {
@@ -184,6 +199,7 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
             summaries::summary_templates,
             summaries::summary_template_change,
             summaries::summary_generate,
+            summaries::summary_status,
             summaries::summary_save,
             training::training_catalog,
             training::training_start,

@@ -112,3 +112,83 @@
 .summary-pending svg {
   color: var(--ac);
 }
+.daily-select {
+  font-size: 14px;
+  min-width: 0;
+}
+.daily-select summary {
+  cursor: pointer;
+  color: var(--ac);
+}
+.daily-select p {
+  color: var(--mut);
+  margin: 8px 0;
+}
+.daily-select > div {
+  max-height: 230px;
+  overflow: auto;
+}
+.daily-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 126px;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.daily-link {
+  border: none;
+  background: var(--tint);
+  color: var(--ac);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.daily-link[aria-pressed="true"] {
+  background: var(--ac);
+  color: white;
+}
+.summary label.daily-option {
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+}
+.summary .daily-option input {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  accent-color: var(--ac);
+}
+.daily-group {
+  border-top: 1px solid var(--line);
+  margin: 16px 0;
+  padding-top: 12px;
+}
+.daily-group h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+.daily-group summary {
+  color: var(--ac);
+  font-size: 14px;
+  cursor: pointer;
+  margin-top: 8px;
+}
+.daily-point {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 6px 0;
+}
+.daily-point strong {
+  font-weight: 600;
+}
+.daily-point .daily-link {
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-size: 13px;
+  min-width: 76px;
+}

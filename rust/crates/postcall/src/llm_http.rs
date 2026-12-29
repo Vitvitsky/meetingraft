@@ -257,6 +257,12 @@ pub struct OpenAiCompatLlmClient {
 }
 
 impl OpenAiCompatLlmClient {
+    /// Для моделей, которые не поддерживают полное отключение рассуждений.
+    pub fn low_reasoning(mut self) -> Self {
+        self.http.reasoning_effort = Some("low");
+        self
+    }
+
     /// LM Studio может тратить весь бюджет запроса на рассуждения.
     /// Обычные OpenAI-совместимые профили не получают этот параметр.
     pub fn without_reasoning(mut self) -> Self {
@@ -442,6 +448,13 @@ mod tests {
             .complete("sys", "user");
         assert_eq!(result.unwrap(), "готово");
         fast.assert();
+        assert_eq!(
+            OpenAiCompatLlmClient::new(server.url(), "local")
+                .low_reasoning()
+                .http
+                .reasoning_effort,
+            Some("low")
+        );
         assert!(
             OpenAiCompatLlmClient::new(server.url(), "local")
                 .http
