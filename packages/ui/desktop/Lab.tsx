@@ -1,4 +1,10 @@
-import { type Reference, type Recording, stamp, channel } from "./labShared";
+import {
+  type Mark,
+  type Reference,
+  type Recording,
+  stamp,
+  channel,
+} from "./labShared";
 import { useEffect, useState } from "react";
 import {
   ChevronLeft,
@@ -16,6 +22,12 @@ import { useSegmentPlayer } from "./segmentPlayer";
 import "./lab.css";
 import { Dataset } from "./Dataset";
 
+const marks: Record<Mark, string> = {
+  unclear: "Неразборчивая речь",
+  noise: "Нет речи / шум",
+  echo: "Эхо / дубль",
+};
+const markKeys = Object.keys(marks) as Mark[];
 type Summary = {
   id: string;
   created: number;
@@ -65,9 +77,10 @@ type Row = {
   start: number;
   end: number;
   texts: string[];
-  choice: number | null;
+  choice: number | "all" | null;
 };
 type Run = Review & {
+  comparison: { same: boolean; spoken: boolean[]; highlights: number[][] }[];
   block_reader: boolean;
   id: string;
   meeting: string;
@@ -145,7 +158,7 @@ function Performance({ run, review }: { run: Run; review: Review }) {
                   <th scope="row">{name(run.models[i])}</th>
                   <td>{review.totals ? percent(review.totals[i]) : "—"}</td>
                   <td>
-                    {run.rows.filter((r) => r.texts[i].trim()).length}/
+                    {run.comparison.filter((c) => c.spoken[i]).length}/
                     {run.rows.length}
                   </td>
                   <td>{t.load_ms} мс</td>
@@ -182,14 +195,14 @@ function Performance({ run, review }: { run: Run; review: Review }) {
                 {" "}
                 · появились ответы{" "}
                 {
-                  run.rows.filter(
-                    (r) => !r.texts[baseline].trim() && r.texts[i].trim(),
+                  run.comparison.filter(
+                    (c) => !c.spoken[baseline] && c.spoken[i],
                   ).length
                 }{" "}
                 · исчезли{" "}
                 {
-                  run.rows.filter(
-                    (r) => r.texts[baseline].trim() && !r.texts[i].trim(),
+                  run.comparison.filter(
+                    (c) => c.spoken[baseline] && !c.spoken[i],
                   ).length
                 }{" "}
                 относительно нарезки по паузам
@@ -205,7 +218,7 @@ function Performance({ run, review }: { run: Run; review: Review }) {
           Скорость учитывает фактически обработанный звук, включая паузы внутри
           окон. Слова за границами исходных реплик исключены из сравнения. WER
           учитывает только проверенные реплики. «С текстом» показывает число
-          непустых ответов из всех фрагментов, включая возможный шум. Время
+          ответов со словами из всех фрагментов, включая возможный шум. Время
           измерено на всех фрагментах. Загрузка включает запуск движка. Медиана
           и P95 показывают, за сколько обработаны 50% и 95% готовых фрагментов,
           включая передачу звука, без загрузки. Скорость 2× означает две секунды
@@ -246,18 +259,35 @@ function Results({
   const [draft, write] = useState<string | null>(null);
   const [training, include] = useState(false);
   const current = review.checked[index];
-  const verified = review.checked.filter(Boolean).length;
+  const marked = current?.reference.mark;
+  const verified = review.checked.filter((c) => c && !c.reference.mark).length;
+  const reviewed = review.checked.filter(Boolean).length;
+  const comparison = run.comparison[index];
+  const common = comparison.same;
+  const source =
+    typeof row.choice === "number"
+      ? row.choice
+      : common || row.choice === "all"
+        ? 0
+        : null;
+  const candidate =
+    source !== null && comparison.spoken[source] ? row.texts[source] : "";
+  const markedRows = markKeys
+    .map((mark) => ({
+      mark,
+      indices: review.checked.flatMap((c, i) =>
+        c?.reference.mark === mark ? [i] : [],
+      ),
+    }))
+    .filter((group) => group.indices.length);
   const locked = saving || draft !== null;
   const pending = review.checked.findIndex((v, i) => !v && i > index);
   function editReference() {
-    write(
-      current?.reference.text ??
-        (row.choice === null ? "" : row.texts[row.choice]),
-    );
+    write(current?.reference.text || candidate);
     include(current?.reference.training ?? false);
     onBusy(true);
   }
-  async function saveReference(text: string | null) {
+  async function saveReference(text: string | null, mark: Mark | null = null) {
     wait(true);
     onBusy(true);
     fail("");
@@ -269,7 +299,8 @@ function Results({
           index,
           previous: current?.reference ?? null,
           text,
-          training,
+          mark,
+          training: !!text && draft !== null && training,
         },
       });
       update({ checked: data.checked, totals: data.totals });
@@ -282,14 +313,14 @@ function Results({
       wait(false);
     }
   }
-  const differences = rows
-    .map((r, i) => (new Set(r.texts).size > 1 ? i : -1))
+  const differences = run.comparison
+    .map((c, i) => (!c.same ? i : -1))
     .filter((i) => i >= 0);
   const all = rows.map((_, i) => i);
   const omissions = run.models.map((_, m) =>
-    all.filter((i) => !rows[i].texts[m].trim()),
+    all.filter((i) => !run.comparison[i].spoken[m]),
   );
-  const missed = all.filter((i) => rows[i].texts.some((text) => !text.trim()));
+  const missed = all.filter((i) => run.comparison[i].spoken.some((v) => !v));
   const options = [
     { value: "all", label: "Все реплики", items: all },
     { value: "missing", label: "Есть пропуск", items: missed },
@@ -320,7 +351,7 @@ function Results({
     focus(i);
     fail("");
   }
-  async function choose(choice: number | null) {
+  async function choose(choice: number | "all" | null) {
     if (locked || choice === row.choice) return;
     wait(true);
     onBusy(true);
@@ -396,6 +427,9 @@ function Results({
             Выбрано {count} из {rows.length}
           </strong>
           <span className="grow" />
+          <small>
+            Все варианты верны · {rows.filter((r) => r.choice === "all").length}
+          </small>
           <small>Выборы · время прогона</small>
         </div>
         <progress max={rows.length} value={count} />
@@ -419,6 +453,34 @@ function Results({
           )}
         </div>
         <Performance run={run} review={review} />
+        {markedRows.length > 0 && (
+          <details>
+            <summary>Вне WER · {reviewed - verified}</summary>
+            {markedRows.map(({ mark, indices }) => (
+              <div key={mark}>
+                <strong>
+                  {marks[mark]} · {indices.length}
+                </strong>
+                {mark !== "unclear" && (
+                  <p>
+                    Ответы с текстом ·{" "}
+                    {run.models
+                      .map(
+                        (m, i) =>
+                          name(m) +
+                          " " +
+                          indices.filter((j) => run.comparison[j].spoken[i])
+                            .length +
+                          "/" +
+                          indices.length,
+                      )
+                      .join(" · ")}
+                  </p>
+                )}
+              </div>
+            ))}
+          </details>
+        )}
         {review.totals ? (
           <details open={!run.timings?.length}>
             <summary>Ошибки по моделям</summary>
@@ -463,7 +525,8 @@ function Results({
                         " · " +
                         channel(r) +
                         "\n" +
-                        (r.texts[r.choice] || "[Речь не распознана]"),
+                        (r.texts[r.choice === "all" ? 0 : r.choice] ||
+                          "[Речь не распознана]"),
                     ],
               )
               .join("\n\n")}
@@ -480,7 +543,7 @@ function Results({
                 rows={10}
                 value={review.checked
                   .flatMap((c) =>
-                    c
+                    c && !c.reference.mark
                       ? [
                           stamp(c.reference.start) +
                             " · " +
@@ -513,7 +576,11 @@ function Results({
             >
               {visible.map((i) => (
                 <option key={i} value={i}>
-                  {review.checked[i] ? "Эталон · " : ""}
+                  {review.checked[i]?.reference.mark
+                    ? marks[review.checked[i]!.reference.mark!] + " · "
+                    : review.checked[i]
+                      ? "Эталон · "
+                      : ""}
                   {rows[i].choice !== null ? "✓ " : ""}
                   {i + 1} · {stamp(rows[i].start)} · {channel(rows[i])}
                 </option>
@@ -610,13 +677,17 @@ function Results({
               <strong>Эталон реплики</strong>
               {current && (
                 <Badge>
-                  {current.reference.training ? "В выборке" : "Проверено"}
+                  {marked
+                    ? marks[marked]
+                    : current.reference.training
+                      ? "В выборке"
+                      : "Проверено"}
                 </Badge>
               )}
               <span className="grow" />
               {draft === null && (
                 <>
-                  {verified < rows.length && (
+                  {reviewed < rows.length && (
                     <Button
                       variant="quiet"
                       disabled={saving}
@@ -632,19 +703,46 @@ function Results({
                       К непроверенной
                     </Button>
                   )}
+                  {!current && candidate && (
+                    <Button
+                      variant="primary"
+                      disabled={saving}
+                      onClick={() => saveReference(candidate)}
+                    >
+                      Подтвердить как эталон
+                    </Button>
+                  )}
+                  {marked && (
+                    <Button
+                      disabled={saving}
+                      onClick={() => saveReference(null)}
+                    >
+                      Снять отметку
+                    </Button>
+                  )}
                   <Button disabled={saving} onClick={editReference}>
-                    {current ? "Изменить эталон" : "Создать эталон"}
+                    {current && !marked ? "Изменить эталон" : "Создать эталон"}
                   </Button>
                 </>
               )}
             </div>
             {draft === null ? (
               current ? (
-                <div className="lab-ref-text">{current.reference.text}</div>
+                marked ? (
+                  <small>
+                    Отметка действует во всех прогонах этого фрагмента. Он
+                    исключён из WER и обучения.
+                  </small>
+                ) : (
+                  <div className="lab-ref-text">{current.reference.text}</div>
+                )
               ) : (
                 <small>
-                  Выберите вариант ниже или введите текст с нуля. Проверьте его
-                  по аудио.
+                  {candidate
+                    ? "Проверьте по аудио перед подтверждением. В эталон попадёт текст «" +
+                      candidate +
+                      "»."
+                    : "Выберите вариант ниже или введите текст с нуля. Проверьте его по аудио."}
                 </small>
               )
             ) : (
@@ -672,7 +770,7 @@ function Results({
                   этого фрагмента. Аудио остаётся на устройстве.
                 </small>
                 <div className="lab-flex">
-                  {current && (
+                  {current && !marked && (
                     <Modal
                       title="Удалить эталон?"
                       description="Реплика исчезнет из выборки и расчёта WER во всех прогонах этой встречи."
@@ -711,9 +809,55 @@ function Results({
                 </div>
               </>
             )}
+            {(!current || marked || draft !== null) && (
+              <div className="lab-flex">
+                <small>Без эталона · вне WER и обучения</small>
+                {markKeys.map((k) =>
+                  current && !marked ? (
+                    <Modal
+                      key={k}
+                      title="Заменить эталон отметкой?"
+                      description={
+                        "«" +
+                        marks[k] +
+                        "» заменит текст во всех прогонах и удалит его из выборки для обучения."
+                      }
+                      trigger={<Button disabled={saving}>{marks[k]}</Button>}
+                      closeLabel="Закрыть"
+                    >
+                      <Button
+                        variant="danger"
+                        disabled={saving}
+                        onClick={() => saveReference(null, k)}
+                      >
+                        Заменить эталон
+                      </Button>
+                    </Modal>
+                  ) : (
+                    <Button
+                      key={k}
+                      disabled={saving || marked === k}
+                      onClick={() => saveReference(null, k)}
+                    >
+                      {marks[k]}
+                    </Button>
+                  ),
+                )}
+              </div>
+            )}
           </section>
           <div className="lab-flex">
-            <h2>Какой вариант точнее?</h2>
+            <h2>{common ? "Варианты совпадают" : "Какой вариант точнее?"}</h2>
+            {comparison.spoken.every(Boolean) && (
+              <Button
+                disabled={locked || row.choice === "all"}
+                onClick={() => choose("all")}
+              >
+                {row.choice === "all"
+                  ? "✓ Все варианты верны"
+                  : "Все варианты верны"}
+              </Button>
+            )}
             <span className="grow" />
             {row.choice !== null && (
               <Button
@@ -731,38 +875,64 @@ function Results({
             inert={draft !== null}
             aria-busy={saving}
           >
-            {row.texts.map((text, i) => (
-              <Comparison
-                key={i}
-                model={name(run.models[i])}
-                duration={current ? "WER " + percent(current.scores[i]) : ""}
-                selected={row.choice === i}
-                onSelect={() => choose(i)}
-              >
-                {text ? (
-                  text
-                    .split(/(\s+)/u)
-                    .map((w, j) =>
-                      !w.trim() ||
-                      row.texts.every((t) => t.split(/\s+/u).includes(w)) ? (
-                        w
-                      ) : (
-                        <mark key={j}>{w}</mark>
-                      ),
-                    )
-                ) : (
-                  <em>Речь не распознана</em>
+            {common ? (
+              <div className="lab-score">
+                <strong>{run.models.map(name).join(" · ")}</strong>
+                <div className="lab-ref-text">
+                  {candidate || "Речь не распознана"}
+                </div>
+                {current && !marked && (
+                  <small>WER {percent(current.scores[0])}</small>
                 )}
-              </Comparison>
-            ))}
+                {typeof row.choice === "number" && (
+                  <small>
+                    Ранее выбран вариант {name(run.models[row.choice])}
+                  </small>
+                )}
+              </div>
+            ) : (
+              row.texts.map((text, i) => (
+                <Comparison
+                  key={i}
+                  model={name(run.models[i])}
+                  duration={
+                    current && !marked
+                      ? "WER " + percent(current.scores[i])
+                      : ""
+                  }
+                  selected={row.choice === i || row.choice === "all"}
+                  onSelect={() => choose(i)}
+                >
+                  {comparison.spoken[i] ? (
+                    text
+                      .trim()
+                      .split(/(\s+)/u)
+                      .map((w, j) =>
+                        j % 2 === 0 &&
+                        comparison.highlights[i].includes(j / 2) ? (
+                          <mark key={j}>{w}</mark>
+                        ) : (
+                          w
+                        ),
+                      )
+                  ) : (
+                    <em>Речь не распознана</em>
+                  )}
+                </Comparison>
+              ))
+            )}
           </div>
           <div className="lab-flex">
             <small role="status">
               {saving
                 ? "Сохраняем…"
-                : row.choice !== null
-                  ? "Выбор сохранён на этом устройстве"
-                  : "Нажмите на вариант, чтобы сохранить выбор."}
+                : row.choice === "all"
+                  ? "Все варианты приняты без победителя. В собранном тексте используется первый вариант."
+                  : row.choice !== null
+                    ? "Выбор сохранён на этом устройстве"
+                    : common
+                      ? "Проверьте совпадение по аудио."
+                      : "Нажмите на вариант, чтобы сохранить выбор."}
             </small>
             <span className="grow" />
             <Button
@@ -1135,7 +1305,7 @@ export function Lab({
               {catalog.references.length > 0 && (
                 <details className="lab-score lab-collection">
                   <summary>
-                    Эталоны встречи · {catalog.references.length} · В выборке
+                    Эталоны и отметки · {catalog.references.length} · В выборке
                     для дообучения ·{" "}
                     {catalog.references.filter((r) => r.training).length}
                   </summary>
@@ -1166,12 +1336,25 @@ export function Lab({
                           {stamp(r.start)} · {channel(r)}
                         </small>
                         {r.training && <Badge>В выборке</Badge>}
-                        <span className="grow lab-ref-text">{r.text}</span>
+                        <span className="grow lab-ref-text">
+                          {r.mark ? marks[r.mark] : r.text}
+                        </span>
                         <Modal
-                          title="Удалить эталон?"
-                          description="Реплика исчезнет из выборки и расчёта WER во всех прогонах этой встречи."
+                          title={
+                            r.mark ? "Удалить отметку?" : "Удалить эталон?"
+                          }
+                          description={
+                            r.mark
+                              ? "Отметка будет снята во всех прогонах этой встречи."
+                              : "Реплика исчезнет из выборки и расчёта WER во всех прогонах этой встречи."
+                          }
                           trigger={
-                            <Button disabled={busy} aria-label="Удалить эталон">
+                            <Button
+                              disabled={busy}
+                              aria-label={
+                                r.mark ? "Удалить отметку" : "Удалить эталон"
+                              }
+                            >
                               <Trash2 />
                             </Button>
                           }

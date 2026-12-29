@@ -336,6 +336,7 @@ mod tests {
                 req.items.push(Item {
                     id: id.into(),
                     reference: Reference {
+                        mark: None,
                         channel: ch.into(),
                         start: 0,
                         end: 1000,
@@ -373,6 +374,7 @@ mod tests {
             db.append_chunk(AudioChannel::Mic, &raw, RATE, 0).unwrap();
             db.end_session(end + 100).unwrap();
             let reference = Reference {
+                mark: None,
                 channel: "mic".into(),
                 start: 0,
                 end,

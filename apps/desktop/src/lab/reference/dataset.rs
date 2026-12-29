@@ -44,10 +44,12 @@ fn list(root: &Path) -> Result<Collection, String> {
             continue;
         }
         match load(root, &id) {
-            Ok(refs) => items.extend(refs.into_iter().map(|reference| Item {
-                id: id.clone(),
-                reference,
-            })),
+            Ok(refs) => items.extend(refs.into_iter().filter(|r| r.mark.is_none()).map(
+                |reference| Item {
+                    id: id.clone(),
+                    reference,
+                },
+            )),
             Err(_) => unavailable += 1,
         }
     }
@@ -76,7 +78,7 @@ fn replace(root: &Path, item: Item, text: String, training: bool) -> Result<Refe
     let mut refs = load(root, &item.id)?;
     let r = refs
         .iter_mut()
-        .find(|r| **r == item.reference)
+        .find(|r| r.mark.is_none() && **r == item.reference)
         .ok_or(STALE)?;
     r.text = text.into();
     r.training = training;
@@ -339,6 +341,7 @@ mod tests {
                     .collect::<Vec<_>>();
                 db.append_chunk(ch, &bytes, RATE, 0).unwrap();
                 let reference = Reference {
+                    mark: None,
                     channel: ch.code().into(),
                     start: 100,
                     end: 550,
@@ -356,6 +359,28 @@ mod tests {
             store(root, id, &refs).unwrap();
         }
         items
+    }
+    #[test]
+    fn marks_never_enter_dataset_or_revive_stale_training_items() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let rows = fixture(root);
+        let id = &rows[0].id;
+        let mut refs = load(root, id).unwrap();
+        refs[0].mark = Some(Mark::Noise);
+        refs[0].text.clear();
+        refs[0].training = false;
+        store(root, id, &refs).unwrap();
+        let listed = list(root).unwrap();
+        assert_eq!(listed.items.len(), rows.len() - 1);
+        assert!(listed.items.iter().all(|i| i.reference.mark.is_none()));
+        assert!(export(root, &rows[..1], &Export::default()).is_err());
+        let mark = Item {
+            id: id.clone(),
+            reference: refs[0].clone(),
+        };
+        assert!(replace(root, mark, "тест".into(), true).is_err());
+        assert!(!root.join("exports").exists());
     }
     #[test]
     fn exact_audio_and_minimal_manifest_across_meetings() {

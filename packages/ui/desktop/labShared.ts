@@ -1,5 +1,7 @@
 export type Recording = { id: string; label: string };
+export type Mark = "unclear" | "noise" | "echo";
 export type Reference = {
+  mark?: Mark;
   channel: string;
   start: number;
   end: number;
