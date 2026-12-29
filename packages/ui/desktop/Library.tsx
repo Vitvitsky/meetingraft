@@ -1,3 +1,4 @@
+import { CitedText } from "./Daily";
 import { Summaries } from "./Summaries";
 import { Lab } from "./Lab";
 import { Transcript } from "./Transcript";
@@ -41,6 +42,8 @@ interface Detail {
     title: string;
     body: string;
     stale: boolean;
+    playback?: number | null;
+    template?: string | null;
   }[];
 }
 
@@ -108,6 +111,14 @@ function Details({
     };
   }, [m.id, preferred, saved]);
   const doc = detail?.documents[index];
+  const newest = detail?.documents.find(
+    (d) => d.version != null && d.fingerprint,
+  );
+  function onSaved(key: string | null) {
+    added();
+    setNotice(!key);
+    if (key) savedId(key);
+  }
   return (
     <section
       className="library-detail"
@@ -181,15 +192,12 @@ function Details({
               {doc.fingerprint && doc.body.trim() && (
                 <Summaries
                   key={doc.version}
+                  audio={!!detail?.channels.length}
                   version={doc.version}
                   id={m.id}
                   fingerprint={doc.fingerprint}
                   models={models}
-                  saved={(key) => {
-                    added();
-                    setNotice(!key);
-                    if (key) savedId(key);
-                  }}
+                  saved={onSaved}
                 />
               )}
             </div>
@@ -198,11 +206,29 @@ function Details({
             <Feedback message="Документ сохранён. Обновите список встреч, чтобы увидеть его." />
           )}
           {doc.stale && (
-            <Feedback message="Материал создан по предыдущему тексту расшифровки." />
+            <div className="flex items-center flex-wrap gap-2">
+              <Feedback message="Материал создан по предыдущему тексту расшифровки." />
+              {doc.template && newest?.version && newest.fingerprint && (
+                <Summaries
+                  key={doc.artifact}
+                  regenerate={doc.template}
+                  audio={!!detail?.channels.length}
+                  version={newest.version}
+                  fingerprint={newest.fingerprint}
+                  id={m.id}
+                  models={models}
+                  saved={onSaved}
+                />
+              )}
+            </div>
           )}
           {doc.body.trim() ? (
             <article className="library-body" key={index} tabIndex={0}>
-              {doc.body}
+              {doc.playback && detail?.channels.length ? (
+                <CitedText id={m.id} version={doc.playback} text={doc.body} />
+              ) : (
+                doc.body
+              )}
             </article>
           ) : (
             <Feedback message="В этой версии нет текста" />

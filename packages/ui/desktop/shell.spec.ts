@@ -1141,8 +1141,21 @@ test("Итоги, письмо и собственный шаблон в биб�
         title: "Расшифровка · v2",
         fingerprint: "abc",
       },
+      {
+        artifact: "previous",
+        stale: true,
+        template: "builtin.daily",
+        title: "Итоги v1",
+        body: "Устаревший текст",
+      },
     ];
     const templates = [
+      {
+        id: "builtin.daily",
+        name: "Daily",
+        letter: false,
+        instructions: "Два прохода",
+      },
       {
         id: "builtin.brief",
         name: "Обычная встреча",
@@ -1165,6 +1178,7 @@ test("Итоги, письмо и собственный шаблон в биб�
             args: {
               source: {
                 template: string;
+                selection?: { mine: number[]; echo: number[] };
                 fingerprint: string;
                 version: number;
               };
@@ -1187,6 +1201,29 @@ test("Итоги, письмо и собственный шаблон в биб�
                 ];
               case "library_detail":
                 return { channels: ["mic", "system"], documents: docs };
+              case "editor_load":
+                return {
+                  rows: [
+                    {
+                      index: 3,
+                      channel: "mic",
+                      start: 62000,
+                      text: "Готовлю отчёт",
+                    },
+                    {
+                      index: 5,
+                      channel: "mic",
+                      start: 72000,
+                      text: "Эхо",
+                      duplicate: true,
+                    },
+                  ],
+                };
+              case "editor_audio": {
+                const buf = new ArrayBuffer(64004);
+                new DataView(buf).setUint32(0, 16000, true);
+                return buf;
+              }
               case "summary_templates":
                 return templates;
               case "lan_generate":
@@ -1209,16 +1246,25 @@ test("Итоги, письмо и собственный шаблон в биб�
                   args.profile !== "local"
                 )
                   throw "Источник изменён";
+                if (args.source.template === "builtin.daily") {
+                  if (
+                    args.source.selection?.mine[0] !== 3 ||
+                    args.source.selection?.echo[0] !== 5
+                  )
+                    throw "Не передана разметка";
+                  return "## Вы · подтверждённые реплики\n- [01:02 · #3] Планы — Готовлю отчёт\n- [01:08 · #4] Проверить — Контекст";
+                }
                 return args.source.template === "custom"
                   ? "Черновик итогов"
                   : "Тема письма";
               case "summary_save":
                 docs.push({
                   title: "Документ",
-                  artifact: "new",
+                  artifact: "new" + docs.length,
+                  playback: args.source.template === "builtin.daily" ? 2 : null,
                   body: args.body,
                 });
-                return "new";
+                return "new" + (docs.length - 1);
               default:
                 throw "Нет команды";
             }
@@ -1268,4 +1314,26 @@ test("Итоги, письмо и собственный шаблон в биб�
   await button("Написать письмо").click();
   await button("Передать один раз").click();
   await expect(body).toHaveValue("Письмо из сети");
+  await button("Закрыть").click();
+  await button("Отбросить").click();
+  await page.getByLabel("Материал встречи").selectOption("1");
+  await button("Пересоздать по v2").click();
+  await page.locator(".daily-select summary").click();
+  await page.getByLabel("Авторство 01:02").selectOption("mine");
+  await page.getByLabel("Авторство 01:12").selectOption("echo");
+  await button("Составить итоги").click();
+  await expect(body).toHaveValue(/Готовлю отчёт/);
+  await page.getByText("Послушать источники").click();
+  await button("Реплика 01:02").click();
+  await expect(button("Реплика 01:02")).toHaveAttribute("aria-pressed", "true");
+  await button("Сохранить во встрече").click();
+  await expect(page.locator("article .daily-point").first()).toContainText(
+    "Готовлю отчёт",
+  );
+  await expect(button("Реплика 01:08")).toBeHidden();
+  await page.getByText("Проверить и послушать контекст · 1").click();
+  await expect(button("Реплика 01:08")).toBeVisible();
+  await button("Реплика 01:02").click();
+  await expect(button("Реплика 01:02")).toHaveAttribute("aria-pressed", "true");
+  await page.screenshot({ path: info.outputPath("daily-check.png") });
 });

@@ -150,9 +150,9 @@ pub(crate) async fn lan_generate(
 ) -> Result<String, String> {
     let dir = crate::models::root(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let secret = read()?.ok_or(CHANGED)?;
-        let (system, user) = crate::summaries::prompts(&dir, &source)?;
-        send(secret, &confirmed, &system, &user)
+        crate::summaries::draft(&dir, &source, |system, user| {
+            send(read()?.ok_or(CHANGED)?, &confirmed, system, user)
+        })
     })
     .await
     .map_err(|_| "Не удалось выполнить сетевой запрос")?

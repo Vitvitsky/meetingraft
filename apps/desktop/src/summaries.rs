@@ -1,3 +1,4 @@
+mod daily;
 use crate::models::root;
 use domain::{body_fingerprint, Artifact, ArtifactKind};
 use model_settings::Settings;
@@ -30,7 +31,7 @@ pub(crate) struct Template {
 fn builtin() -> Vec<Template> {
     [
         ("brief","Обычная встреча","До 200 слов. Разделы «Кратко», «Обсудили», «Решения», «Следующие шаги». В начале дай суть в двух предложениях."),
-        ("daily","Daily","Сгруппируй по участникам, если они известны. Для каждого укажи сделанное, планы и блокеры."),
+        ("daily","Daily","Два прохода по репликам каждого участника. Сохрани цитаты, планы, сделанное и блокеры с таймкодами."),
         ("one","1:1","Выдели темы разговора, обратную связь, договорённости и вопросы к следующей встрече."),
         ("project","Проектная встреча","Опиши статус, решения, риски, зависимости и задачи со сроками и ответственными, если они названы."),
         ("interview","Интервью","Сгруппируй вопросы и краткие ответы по темам. Отдельно укажи открытые вопросы и дальнейшие шаги. Избегай оценочных суждений."),
@@ -112,6 +113,10 @@ pub(crate) struct Source {
     version: u32,
     fingerprint: String,
     template: String,
+    #[serde(default)]
+    selection: daily::Selection,
+    #[serde(default)]
+    request: String,
 }
 
 fn input(dir: &Path, s: &Source) -> Result<(Template, String), String> {
@@ -131,9 +136,55 @@ fn input(dir: &Path, s: &Source) -> Result<(Template, String), String> {
     Ok((tpl, text))
 }
 
-pub(crate) fn prompts(dir: &Path, s: &Source) -> Result<(String, String), String> {
+#[derive(Default)]
+struct Job {
+    calls: std::sync::atomic::AtomicUsize,
+    cancelled: std::sync::atomic::AtomicBool,
+}
+
+type Jobs = std::collections::BTreeMap<String, std::sync::Weak<Job>>;
+static JOBS: std::sync::Mutex<Jobs> = std::sync::Mutex::new(Jobs::new());
+
+fn register(id: &str) -> Result<std::sync::Arc<Job>, String> {
+    let mut jobs = JOBS.lock().map_err(|_| DB)?;
+    jobs.retain(|_, job| job.strong_count() > 0);
+    if jobs.contains_key(id) {
+        return Err("Документ уже создаётся".into());
+    }
+    let job = std::sync::Arc::new(Job::default());
+    jobs.insert(id.into(), std::sync::Arc::downgrade(&job));
+    Ok(job)
+}
+
+#[tauri::command]
+pub(crate) fn summary_status(request: String, cancel: bool) -> Option<usize> {
+    use std::sync::atomic::Ordering;
+    let job = JOBS.lock().ok()?.get(&request)?.upgrade()?;
+    if cancel {
+        job.cancelled.store(true, Ordering::Release);
+    }
+    Some(job.calls.load(Ordering::Acquire))
+}
+
+pub(crate) fn draft(
+    dir: &Path,
+    s: &Source,
+    mut complete: impl FnMut(&str, &str) -> Result<String, String>,
+) -> Result<String, String> {
     let (tpl, text) = input(dir, s)?;
-    Ok(document_prompts(&text, &tpl.instructions, tpl.letter))
+    if !tpl.letter && (tpl.id == "builtin.daily" || s.selection.tasks) {
+        use std::sync::atomic::Ordering;
+        let job = register(&s.request)?;
+        return daily::generate(dir, s, &tpl, |system, user| {
+            if job.cancelled.load(Ordering::Acquire) {
+                return Err("Подготовка остановлена".into());
+            }
+            job.calls.fetch_add(1, Ordering::Release);
+            complete(system, user)
+        });
+    }
+    let (system, user) = document_prompts(&text, &tpl.instructions, tpl.letter);
+    complete(&system, &user)
 }
 
 fn generate(dir: &Path, s: &Source, profile: &str) -> Result<String, String> {
@@ -143,34 +194,40 @@ fn generate(dir: &Path, s: &Source, profile: &str) -> Result<String, String> {
         .iter()
         .find(|p| p.id == profile)
         .ok_or(MODEL)?;
-    let (system, user) = prompts(dir, s)?;
+
     let client: Box<dyn LlmClient> = if p.engine() == "ollama" {
         Box::new(OllamaNativeClient::new(&p.url, &p.model))
     } else {
         let client = OpenAiCompatLlmClient::new(&p.url, &p.model);
         Box::new(if p.provider == "lmstudio" {
-            client.without_reasoning()
+            if p.model.to_ascii_lowercase().contains("inkling-2") {
+                client.low_reasoning()
+            } else {
+                client.without_reasoning()
+            }
         } else {
             client
         })
     };
 
-    let mut response = client.complete(&system, &user);
-    // Старые версии сервера могут отклонить параметр быстрого режима.
-    if p.provider == "lmstudio"
-        && matches!(&response, Err(LlmError::Http{status:400|422,body}) if body.to_ascii_lowercase().contains("reasoning"))
-    {
-        response = OpenAiCompatLlmClient::new(&p.url, &p.model).complete(&system, &user);
-    }
-    response.map_err(|e| match e {
-        LlmError::Http { status, .. } => {
-            format!("Ошибка сервера HTTP {status}. Проверьте модель и размер контекста.")
+    draft(dir, s, |system, user| {
+        let mut response = client.complete(system, user);
+        // Старые версии сервера могут отклонить параметр быстрого режима.
+        if p.provider == "lmstudio"
+            && matches!(&response, Err(LlmError::Http{status:400|422,body}) if body.to_ascii_lowercase().contains("reasoning"))
+        {
+            response = OpenAiCompatLlmClient::new(&p.url, &p.model).complete(system, user);
         }
-        LlmError::Timeout { seconds } => format!(
-            "Модель не ответила за {seconds} с. Проверьте размер контекста и загрузку модели."
-        ),
-        LlmError::EmptyResponse => "Модель вернула пустой ответ".into(),
-        _ => "Проверьте, что локальный сервер запущен и модель доступна".into(),
+        response.map_err(|e| match e {
+            LlmError::Http { status, .. } => {
+                format!("Ошибка сервера HTTP {status}. Проверьте модель и размер контекста.")
+            }
+            LlmError::Timeout { seconds } => format!(
+                "Модель не ответила за {seconds} с. Проверьте размер контекста и загрузку модели."
+            ),
+            LlmError::EmptyResponse => "Модель вернула пустой ответ".into(),
+            _ => "Проверьте, что локальный сервер запущен и модель доступна".into(),
+        })
     })
 }
 
@@ -263,10 +320,24 @@ mod tests {
         Source {
             id: "a".into(),
             version: 2,
+            request: String::new(),
+            selection: Default::default(),
             template: "builtin.brief".into(),
             fingerprint: body_fingerprint(text),
         }
     }
+    #[test]
+    fn cancellation_belongs_to_one_generation() {
+        let job = register("one").unwrap();
+        let other = register("two").unwrap();
+        assert!(register("one").is_err());
+        assert_eq!(summary_status("one".into(), true), Some(0));
+        assert!(job.cancelled.load(std::sync::atomic::Ordering::Acquire));
+        assert!(!other.cancelled.load(std::sync::atomic::Ordering::Acquire));
+        drop(job);
+        assert!(summary_status("one".into(), false).is_none());
+    }
+
     #[test]
     fn protected_and_custom_templates() {
         let temp = tempfile::tempdir().unwrap();
@@ -300,6 +371,8 @@ mod tests {
         let mut s = Source {
             id: "a".into(),
             version: 2,
+            request: String::new(),
+            selection: Default::default(),
             template: "builtin.follow_up".into(),
             fingerprint: body_fingerprint("Текст"),
         };

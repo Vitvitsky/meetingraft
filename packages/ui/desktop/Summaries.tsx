@@ -1,5 +1,6 @@
+import { Attribution, CitedText, type Selection } from "./Daily";
 import type { Target } from "./Lan";
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { Copy, Mail, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
 import { Button, Feedback, Modal } from "../src";
 import { invoke } from "./bridge";
@@ -22,13 +23,43 @@ type Props = {
   fingerprint: string;
   saved: (id: string | null) => void;
   models: () => void;
+  regenerate?: string;
+  audio?: boolean;
 };
 const generating = "Модель готовит черновик…";
 const basic = "builtin.brief";
 const follow = "builtin.follow_up";
 
-export function Summaries({ id, version, fingerprint, saved, models }: Props) {
+export function Summaries({
+  id,
+  version,
+  fingerprint,
+  saved,
+  models,
+  regenerate,
+  audio,
+}: Props) {
   const ticket = useRef(0);
+  const [job, setJob] = useState("");
+  const [calls, setCalls] = useState(0);
+  useEffect(() => {
+    if (!job) return;
+    let current = true;
+    const refresh = () =>
+      invoke<number | null>("summary_status", { request: job, cancel: false })
+        .then((n) => {
+          if (current && n) setCalls(n);
+        })
+        .catch(() => {});
+    const timer = window.setInterval(refresh, 1000);
+    return () => {
+      current = false;
+      window.clearInterval(timer);
+      void invoke("summary_status", { request: job, cancel: true }).catch(
+        () => {},
+      );
+    };
+  }, [job]);
   const [open, show] = useState(false);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [selected, choose] = useState(basic);
@@ -42,7 +73,16 @@ export function Summaries({ id, version, fingerprint, saved, models }: Props) {
   const [confirm, ask] = useState<"lan" | "delete" | "close" | "reset">();
   const item = templates.find((t) => t.id === selected);
   const network = profile === "@lan" && lan;
-  const source = { id, version, fingerprint, template: selected };
+  const [selection, mark] = useState<Selection>({ mine: [], echo: [] });
+  const [tasks, includeTasks] = useState(false);
+  const daily = selected === "builtin.daily" || (tasks && !item?.letter);
+  const source = {
+    id,
+    version,
+    fingerprint,
+    template: selected,
+    ...(daily ? { selection: { ...selection, tasks: true } } : {}),
+  };
   async function run(status: string, action: () => Promise<void>) {
     const request = ++ticket.current;
     wait(status);
@@ -59,14 +99,30 @@ export function Summaries({ id, version, fingerprint, saved, models }: Props) {
   function generate() {
     void run(generating, async () => {
       const request = ticket.current;
-      const text = network
-        ? await invoke<string>("lan_generate", { source, confirmed: network })
-        : await invoke<string>("summary_generate", { source, profile });
-      if (request === ticket.current) setDraft(text);
+      const key = daily ? crypto.randomUUID() : "";
+      setJob(key);
+      setCalls(0);
+      const input = { ...source, request: key };
+      try {
+        const text = network
+          ? await invoke<string>("lan_generate", {
+              source: input,
+              confirmed: network,
+            })
+          : await invoke<string>("summary_generate", {
+              source: input,
+              profile,
+            });
+        if (request === ticket.current) setDraft(text);
+      } finally {
+        if (request === ticket.current) setJob("");
+      }
     });
   }
   function start(template: string) {
     choose(template);
+    includeTasks(false);
+    mark({ mine: [], echo: [] });
     show(true);
     edit(undefined);
     setDraft(undefined);
@@ -75,7 +131,9 @@ export function Summaries({ id, version, fingerprint, saved, models }: Props) {
     setProfile("");
     setLan(null);
     void run("Загрузка шаблонов…", async () => {
-      setTemplates(await invoke<Template[]>("summary_templates"));
+      const list = await invoke<Template[]>("summary_templates");
+      setTemplates(list);
+      if (!list.some((t) => t.id === template)) choose(basic);
       const { settings, lan } = await invoke<Config>("model_settings_load");
       setLan(lan ?? null);
       setProfiles(settings.profiles);
@@ -98,6 +156,7 @@ export function Summaries({ id, version, fingerprint, saved, models }: Props) {
   function close() {
     if (busy === generating) {
       ++ticket.current;
+      setJob("");
       wait("");
       show(false);
       return;
@@ -116,14 +175,22 @@ export function Summaries({ id, version, fingerprint, saved, models }: Props) {
   const custom = item && !item.id.startsWith("builtin.");
   return (
     <>
-      <Button onClick={() => start(basic)}>
-        <Sparkles />
-        Итоги
-      </Button>
-      <Button onClick={() => start(follow)}>
-        <Mail />
-        Письмо
-      </Button>
+      {regenerate ? (
+        <Button onClick={() => start(regenerate)}>
+          Пересоздать по v{version}
+        </Button>
+      ) : (
+        <>
+          <Button onClick={() => start(basic)}>
+            <Sparkles />
+            Итоги
+          </Button>
+          <Button onClick={() => start(follow)}>
+            <Mail />
+            Письмо
+          </Button>
+        </>
+      )}
       <Modal
         trigger={null}
         title={title}
@@ -141,8 +208,10 @@ export function Summaries({ id, version, fingerprint, saved, models }: Props) {
                 Передать расшифровку v{version} на {network.url}?
               </strong>
               <span>
-                Сервер получит весь текст, включая имена участников, и
-                инструкции шаблона «{item?.name}». Аудио останется на Маке.
+                {daily
+                  ? "Сервер получит текст выбранных реплик и результаты отбора в нескольких запросах для двух проходов. В тексте могут быть имена."
+                  : `Сервер получит весь текст, включая имена участников, и инструкции шаблона «${item?.name}».`}{" "}
+                Аудио останется на Маке.
               </span>
               {network.url.startsWith("http://") && (
                 <Feedback message="HTTP не шифрует текст встречи и ключ API. Продолжайте только в доверенной сети." />
@@ -150,7 +219,7 @@ export function Summaries({ id, version, fingerprint, saved, models }: Props) {
               <div className="summary-actions">
                 <Button onClick={() => ask(undefined)}>Отмена</Button>
                 <Button variant="primary" onClick={generate}>
-                  Передать один раз
+                  {daily ? "Подтвердить генерацию" : "Передать один раз"}
                 </Button>
               </div>
             </div>
@@ -258,6 +327,14 @@ export function Summaries({ id, version, fingerprint, saved, models }: Props) {
                       onChange={(e) => setDraft(e.target.value)}
                     />
                   </label>
+                  {daily && audio && (
+                    <details>
+                      <summary>Послушать источники</summary>
+                      <div className="summary-preview">
+                        <CitedText id={id} version={version} text={draft} />
+                      </div>
+                    </details>
+                  )}
                   <small>
                     Проверьте факты, имена и сроки перед сохранением.
                   </small>
@@ -356,6 +433,25 @@ export function Summaries({ id, version, fingerprint, saved, models }: Props) {
                         )}
                       </div>
                     </div>
+                    {!item.letter && selected !== "builtin.daily" && (
+                      <label className="daily-option">
+                        <input
+                          type="checkbox"
+                          checked={tasks}
+                          onChange={(e) => includeTasks(e.target.checked)}
+                        />
+                        Добавить задачи по спикерам с таймкодами и повторной
+                        проверкой
+                      </label>
+                    )}
+                    {daily && (
+                      <Attribution
+                        id={id}
+                        version={version}
+                        value={selection}
+                        change={mark}
+                      />
+                    )}
                     {profiles.length || lan ? (
                       <>
                         <label>
@@ -420,9 +516,21 @@ export function Summaries({ id, version, fingerprint, saved, models }: Props) {
             <div role="status" className="summary-pending">
               <Sparkles />
               <strong>{busy}</strong>
+              {daily && calls > 0 && (
+                <span>
+                  {selected === "builtin.daily"
+                    ? (calls % 2 ? "Отбор реплик" : "Проверка полноты") +
+                      " · часть " +
+                      Math.ceil(calls / 2)
+                    : "Запрос " + calls}
+                </span>
+              )}
               <small>
-                Можно закрыть окно. Модель продолжит работу, результат не
-                сохранится.
+                {daily &&
+                  "Два прохода по спикерам могут занять несколько минут. "}
+                {daily
+                  ? "При остановке текущий запрос может завершиться. Следующие запросы не начнутся."
+                  : "Можно закрыть окно. Модель продолжит работу, результат не сохранится."}
               </small>
               <Button onClick={close}>Прекратить ожидание</Button>
             </div>
