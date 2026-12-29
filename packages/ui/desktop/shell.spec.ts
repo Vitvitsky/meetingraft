@@ -712,6 +712,10 @@ async function mockLab(page: Page) {
                       preview: false,
                       rows,
                       block_reader: true,
+                      corrections: [
+                        ["Проверим новый релиз LLM.", null, null],
+                        [null, null, null],
+                      ],
                       comparison: [
                         {
                           same: false,
@@ -905,6 +909,15 @@ test("Лаборатория · сравнение, отмена, голосов
   await expect(speed.getByText("2/2", { exact: true })).toHaveCount(2);
   await expect(speed.getByText("120 мс")).toHaveCount(3);
   await expect(speed.getByText("350 мс")).toHaveCount(3);
+  await page.getByLabel("Фильтр реплик").selectOption("glossary");
+  await expect(page.getByLabel("Следующая реплика")).toBeDisabled();
+  await page.getByText("В черновик эталона").click();
+  await expect(page.getByLabel("Текст эталона")).toHaveValue(
+    "Проверим новый релиз LLM.",
+  );
+  await page.getByText("Отменить", { exact: true }).click();
+  await expect(page.getByText("WER · проверено 0 из 2")).toBeVisible();
+  await page.getByLabel("Фильтр реплик").selectOption("all");
   await page.getByText("Создать эталон").click();
   const draft = page.getByLabel("Текст эталона");
   await expect(draft).toHaveValue("Проверим новый релиз LLM.");
@@ -940,7 +953,7 @@ test("Лаборатория · сравнение, отмена, голосов
   await page.setViewportSize({ width: 740, height: 540 });
   await page.getByLabel(/Только различия/).check();
   await expect(page.getByLabel("Следующая реплика")).toBeEnabled();
-  await page.getByLabel("Пропущенные реплики").selectOption("0");
+  await page.getByLabel("Фильтр реплик").selectOption("0");
   await expect(page.getByLabel(/Только различия/)).not.toBeChecked();
   await expect(page.getByLabel("Реплика", { exact: true })).toHaveValue("1");
   await expect(page.getByLabel("Следующая реплика")).toBeDisabled();

@@ -22,6 +22,7 @@ meetingraft-model-settings = { path = "../../rust/crates/model-settings" }
 meetingraft-local-http = { path = "../../rust/crates/local-http" }
 serde_json = "1"
 meetingraft-storage = { path = "../../rust/crates/storage" }
+meetingraft-glossary = { path = "../../rust/crates/glossary" }
 meetingraft-domain = { path = "../../rust/crates/domain" }
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", features = ["custom-protocol"] }

@@ -196,15 +196,50 @@ fn review(run: Run, refs: &[Reference]) -> Review {
     }
 }
 
+// Нормализованные варианты нужны только при просмотре. Исходные ответы,
+// выбор модели, эталоны и WER сохраняют исходное значение.
+#[derive(Serialize)]
+pub(crate) struct DisplayRun {
+    #[serde(flatten)]
+    review: Review,
+    corrections: Vec<Vec<Option<String>>>,
+}
+
+fn display(run: Run, refs: &[Reference], terms: &[domain::GlossaryTerm]) -> DisplayRun {
+    let engine =
+        glossary::GlossaryEngine::from_terms(glossary::active_terms(terms, Some(&run.meeting)));
+    let corrections = run
+        .rows
+        .iter()
+        .map(|row| {
+            row.texts
+                .iter()
+                .map(|raw| {
+                    let text = engine.normalize_caption(raw);
+                    (text != *raw).then_some(text)
+                })
+                .collect()
+        })
+        .collect();
+    DisplayRun {
+        review: review(run, refs),
+        corrections,
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn lab_run(
     app: tauri::AppHandle,
     id: String,
     run: String,
-) -> Result<Review, String> {
+) -> Result<DisplayRun, String> {
     let root = super::super::models::root(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        Ok(review(read(&root, &id, &run)?, &load(&root, &id)?))
+        let terms = LibrarySnapshot::open(&root)
+            .map_err(|e| e.to_string())?
+            .terms()
+            .map_err(|_| "Не удалось загрузить глоссарий.")?;
+        Ok(display(read(&root, &id, &run)?, &load(&root, &id)?, &terms))
     })
     .await
     .map_err(|_| FILE)?
@@ -389,6 +424,42 @@ mod tests {
         write(root, &run).unwrap();
         run
     }
+    #[test]
+    fn glossary_preview_keeps_raw_wer_and_respects_scope() {
+        use domain::{GlossaryKind, GlossaryScope, GlossaryTerm, SpeechLanguage};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut run = fixture(tmp.path());
+        run.rows[0].texts = vec!["эйрфлоу".into(), "Airflow".into()];
+        let r = &run.rows[0];
+        let reference = Reference {
+            channel: r.channel.clone(),
+            start: r.start,
+            end: r.end,
+            text: "Airflow".into(),
+            mark: None,
+            training: false,
+        };
+        let mut term = GlossaryTerm {
+            id: "id".into(),
+            surface: "эйрфлоу".into(),
+            canonical: "Airflow".into(),
+            language: SpeechLanguage::Ru,
+            kind: GlossaryKind::Replacement,
+            scope: GlossaryScope::Meeting {
+                meeting_id: "demo".into(),
+            },
+        };
+        let data = display(run, &[reference], std::slice::from_ref(&term));
+        assert_eq!(data.corrections[0], vec![Some("Airflow".into()), None]);
+        let json = serde_json::to_value(&data).unwrap();
+        assert_eq!(json["rows"][0]["texts"][0], "эйрфлоу");
+        assert_eq!(json["totals"][0]["rate"], 1.);
+        term.scope = GlossaryScope::Meeting {
+            meeting_id: "other".into(),
+        };
+        assert!(display(data.review.run, &[], &[term]).corrections[0][0].is_none());
+    }
+
     #[test]
     fn comparison_uses_wer_tokens_and_repetitions() {
         let c = compare(&["Давайте начнём.".into(), " давайте   НАЧНЕМ! ".into()]);

@@ -80,6 +80,7 @@ type Row = {
   choice: number | "all" | null;
 };
 type Run = Review & {
+  corrections?: (string | null)[][];
   comparison: { same: boolean; spoken: boolean[]; highlights: number[][] }[];
   block_reader: boolean;
   id: string;
@@ -321,9 +322,20 @@ function Results({
     all.filter((i) => !run.comparison[i].spoken[m]),
   );
   const missed = all.filter((i) => run.comparison[i].spoken.some((v) => !v));
+  const suggested = run.corrections?.[index] ?? [];
+  const corrected = all.filter((i) => run.corrections?.[i]?.some(Boolean));
   const options = [
     { value: "all", label: "Все реплики", items: all },
     { value: "missing", label: "Есть пропуск", items: missed },
+    ...(corrected.length
+      ? [
+          {
+            value: "glossary",
+            label: "Есть замены глоссария",
+            items: corrected,
+          },
+        ]
+      : []),
     ...run.models.map((m, i) => ({
       value: String(i),
       label: name(m),
@@ -606,9 +618,9 @@ function Results({
               Только различия · {differences.length}
             </label>
             <label>
-              Пропущенные реплики{" "}
+              Фильтр реплик{" "}
               <select
-                aria-label="Пропущенные реплики"
+                aria-label="Фильтр реплик"
                 value={mode}
                 disabled={locked}
                 onChange={(e) => changeFilter(e.target.value)}
@@ -672,6 +684,43 @@ function Results({
             </Button>
           </div>
           {player.error && <Feedback error message={player.error} />}
+          {suggested.some(Boolean) && (
+            <section className="lab-score" aria-label="Замены глоссария">
+              <strong>С глоссарием</strong>
+              <small>
+                WER и выбор модели учитывают исходный ответ. Проверьте замену по
+                аудио.
+              </small>
+              {Array.from(new Set(suggested)).map(
+                (text) =>
+                  text && (
+                    <div key={text} className="lab-flex">
+                      <div className="grow lab-ref-text">
+                        <small>
+                          {run.models
+                            .filter((_, i) => suggested[i] === text)
+                            .map(name)
+                            .join(" · ")}
+                        </small>
+                        <div>{text}</div>
+                      </div>
+                      {!current && (
+                        <Button
+                          disabled={locked}
+                          onClick={() => {
+                            write(text);
+                            include(false);
+                            onBusy(true);
+                          }}
+                        >
+                          В черновик эталона
+                        </Button>
+                      )}
+                    </div>
+                  ),
+              )}
+            </section>
+          )}
           <section className="lab-score lab-reference">
             <div className="lab-flex">
               <strong>Эталон реплики</strong>

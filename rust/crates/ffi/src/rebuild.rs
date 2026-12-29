@@ -166,7 +166,8 @@ pub fn run_rebuild(params: RebuildParams, handle: &JobHandle) -> Result<(), Stri
     }
     report(handle, TRANSCRIBE_SHARE);
 
-    let merged = merge_channels(mic_segments, system_segments);
+    let mut merged = merge_channels(mic_segments, system_segments);
+    apply_glossary(&mut merged, &glossary);
     if merged.is_empty() {
         return Err("распознавание не дало ни одного сегмента".to_string());
     }
@@ -456,9 +457,47 @@ fn llm_client(params: &RebuildParams) -> Box<dyn LlmClient> {
     }
 }
 
+// Один проход по свежему распознаванию до восстановления ручных правок.
+fn apply_glossary(rows: &mut [FinalSegment], glossary: &GlossaryEngine) {
+    for row in rows {
+        if !row.text_edited {
+            row.text = glossary.normalize_caption(&row.text);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::shift;
+
+    #[test]
+    fn glossary_applies_to_fresh_words_before_restoring_edits() {
+        use domain::{GlossaryKind, GlossaryScope, GlossaryTerm, SpeechLanguage};
+        let term = |surface: &str, kind| GlossaryTerm {
+            id: surface.into(),
+            surface: surface.into(),
+            canonical: "Airflow".into(),
+            scope: GlossaryScope::Global,
+            language: SpeechLanguage::Ru,
+            kind,
+        };
+        let engine = super::GlossaryEngine::from_terms(vec![
+            term("эйрфлоу", GlossaryKind::Replacement),
+            term("flow", GlossaryKind::Hint),
+        ]);
+        let mut rows = super::merge_channels(
+            vec![TranscriptSegment::new(0, 100, "эйрфлоу")],
+            vec![TranscriptSegment::new(
+                200,
+                300,
+                "Эйрфлоу, flow и кубефлоу.",
+            )],
+        );
+        rows[0].text_edited = true;
+        super::apply_glossary(&mut rows, &engine);
+        assert_eq!(rows[0].text, "эйрфлоу");
+        assert_eq!(rows[1].text, "Airflow, flow и кубефлоу.");
+    }
     use domain::TranscriptSegment;
 
     /// Времена движка отсчитаны от первого сэмпла дорожки, метки чанков —
