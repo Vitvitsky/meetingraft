@@ -4,14 +4,14 @@ use super::*;
 
 pub(super) fn width(model: &str) -> Option<u64> {
     match model {
-        "tinyasr-15s" => Some(15000),
-        "tinyasr-30s" => Some(30000),
+        "tinyasr-15s" | "gigaam-v4-15s" => Some(15000),
+        "tinyasr-30s" | "gigaam-v4-30s" => Some(30000),
         _ => None,
     }
 }
 
 pub(super) struct Window {
-    channel: AudioChannel,
+    pub(super) channel: AudioChannel,
     pub(super) start: u64,
     pub(super) end: u64,
 }
@@ -80,8 +80,8 @@ impl Window {
         Ok(())
     }
 
-    fn assign(&self, line: &str, rows: &mut [Row]) -> Result<usize, String> {
-        const ERROR: &str = "Некорректные метки слов TinyASR. Обновите фильтр для окон.";
+    pub(super) fn assign(&self, line: &str, rows: &mut [Row]) -> Result<usize, String> {
+        const ERROR: &str = "Некорректные метки слов. Обновите фильтр для окон.";
         let mut fields = line.split('\t');
         if fields.next() != Some("WORDS") {
             return Err(ERROR.into());

@@ -9,13 +9,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) const MODELS: [&str; 6] = [
+pub(super) const MODELS: [&str; 8] = [
     "tinyasr",
     "tinyasr-15s",
     "tinyasr-30s",
     "tinyasr-live",
     "gigaam-v4",
     "gigaam-v4-live",
+    "gigaam-v4-15s",
+    "gigaam-v4-30s",
 ];
 
 fn command(root: &Path, model: &str) -> Option<Command> {
@@ -23,7 +25,9 @@ fn command(root: &Path, model: &str) -> Option<Command> {
         return None;
     }
     let windows = super::windows::width(model).is_some();
-    let base = if windows {
+    let base = if model.starts_with("gigaam-v4-") {
+        "gigaam-v4"
+    } else if windows {
         "tinyasr"
     } else {
         model.strip_suffix("-live").unwrap_or(model)
@@ -59,7 +63,17 @@ fn command(root: &Path, model: &str) -> Option<Command> {
             }
         }
         let mut cmd = Command::new(dir.join("env/bin/python"));
-        cmd.args(["-I", "-B", "gigaam_v4.py"]);
+        if windows {
+            // Старые установки содержат фильтр без --words. Код с метками поставляется с Desktop.
+            cmd.args([
+                "-I",
+                "-B",
+                "-c",
+                include_str!("../../../../tools/lab-asr/gigaam_v4.py"),
+            ]);
+        } else {
+            cmd.args(["-I", "-B", "gigaam_v4.py"]);
+        }
         cmd
     };
     cmd.current_dir(&dir)

@@ -252,3 +252,20 @@
 .lab-speed thead {
   color: var(--mut);
 }
+.lab-terms mark {
+  background: var(--tint);
+  color: var(--ac);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.lab-terms .lab-flex {
+  font-size: 13px;
+  margin-top: 8px;
+}
+.lab-terms [data-absent="true"] {
+  color: var(--mut);
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
+}

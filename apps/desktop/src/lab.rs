@@ -1,5 +1,6 @@
 pub(crate) mod batch;
 mod external;
+pub(crate) mod hybrid;
 pub(crate) mod reference;
 mod windows;
 use domain::{AudioChannel, LanguagePolicy, SpeechLanguage};
@@ -134,6 +135,12 @@ fn models(root: &Path) -> Vec<String> {
         ids.extend(extra);
     }
     ids.extend(external::available(root));
+    if [hybrid::BASE, hybrid::SECOND]
+        .iter()
+        .all(|m| ids.iter().any(|id| id == m))
+    {
+        ids.push(hybrid::ID.into());
+    }
     ids
 }
 
@@ -390,6 +397,19 @@ impl Lab {
                 "Выберите как минимум две разные установленные модели для этого языка.".into(),
             );
         }
+        let use_hybrid = ids.iter().any(|m| m == hybrid::ID);
+        let mut ids = ids;
+        if use_hybrid {
+            if language != "ru" {
+                return Err("Для гибрида выберите русский язык.".into());
+            }
+            ids.retain(|m| m != hybrid::ID);
+            for name in [hybrid::BASE, hybrid::SECOND] {
+                if !ids.iter().any(|m| m == name) {
+                    ids.push(name.into());
+                }
+            }
+        }
         let _guard = super::editor::lock(root)?;
         let db = LibrarySnapshot::open(root).map_err(|e| e.to_string())?;
         if !db
@@ -499,7 +519,7 @@ impl Lab {
             elapsed.push(start.elapsed().as_millis() as u64);
         }
         self.check()?;
-        let run = Run {
+        let mut run = Run {
             block_reader: true,
             id: Uuid::new_v4().to_string(),
             meeting: id,
@@ -514,6 +534,15 @@ impl Lab {
             elapsed,
             timings,
         };
+        if use_hybrid {
+            let terms = db.terms().map_err(|_| FILE)?;
+            let dictionary = glossary::GlossaryEngine::from_terms(glossary::active_terms(
+                &terms,
+                Some(&run.meeting),
+            ));
+            hybrid::derive(&mut run, &dictionary)?;
+            self.check()?;
+        }
         write(root, &run)?;
         Ok(run.id)
     }
@@ -846,4 +875,40 @@ mod tests {
         );
         assert!(before == fs::read(root.join("meetingraft.sqlite3")).unwrap());
     }
+}
+
+#[test]
+#[ignore = "Только копия с маркером и установленными локальными движками"]
+fn hybrid_copy() {
+    let root = PathBuf::from(std::env::var_os("RAFT_REVISION_COPY").unwrap());
+    assert!(root.join(".allow-editor-replay").is_file());
+    let db = LibrarySnapshot::open(&root).unwrap();
+    let id = db.meetings().unwrap()[0].id.clone();
+    let lab = Lab::default();
+    let key = lab
+        .compare(
+            &root,
+            Request {
+                id: id.clone(),
+                language: "ru".into(),
+                preview: false,
+                models: [
+                    hybrid::BASE,
+                    "gigaam-v4-15s",
+                    "gigaam-v4-30s",
+                    hybrid::SECOND,
+                    hybrid::ID,
+                ]
+                .map(String::from)
+                .to_vec(),
+            },
+        )
+        .unwrap();
+    let run = read(&root, &id, &key).unwrap();
+    assert_eq!(run.models.len(), 5);
+    assert_eq!(run.models[4], hybrid::ID);
+    for i in 0..5 {
+        assert!(run.rows.iter().any(|r| !r.texts[i].is_empty()));
+    }
+    println!("{} {:?}", run.rows.len(), run.elapsed);
 }

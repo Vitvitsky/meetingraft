@@ -12,7 +12,7 @@ os.environ.update(
 )
 import torch
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd()
 sys.path.insert(0, str(ROOT))
 from modeling_gigaam import GigaAMModel
 
@@ -34,8 +34,24 @@ def decode(model: GigaAMModel, pcm: torch.Tensor, live: bool) -> tuple[int, str]
     return first, text + stream.flush()["e2e"].text
 
 
+def word_line(model: GigaAMModel, pcm: torch.Tensor) -> str:
+    sizes = torch.tensor([pcm.numel()])
+    encoded, lengths = model.model.forward(pcm.unsqueeze(0), sizes)
+    _, words = model.model._decode(encoded, lengths, sizes, word_timestamps=True)[
+        "e2e"
+    ][0]
+    fields = ["WORDS"]
+    for word in words:
+        text = " ".join(word.text.split())
+        if text:
+            midpoint = int((word.start + word.end) * 500)
+            fields.extend((str(min(midpoint, (pcm.numel() - 1) // 16)), "0", text))
+    return "\t".join(fields)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--words", action="store_true")
     parser.add_argument("--stream", action="store_true")
     parser.add_argument("--language", choices=["ru", "en"], default="ru")
     args = parser.parse_args()
@@ -57,6 +73,9 @@ def main() -> None:
                     raise ValueError("Нужен моно PCM16, 16 кГц")
                 data = bytearray(clip.readframes(clip.getnframes()))
             pcm = torch.frombuffer(data, dtype=torch.int16).float() / 32768
+            if args.words:
+                print(word_line(model, pcm), flush=True)
+                continue
             first, text = decode(model, pcm, args.stream)
             print(first, " ".join(text.split()), sep="\t", flush=True)
 

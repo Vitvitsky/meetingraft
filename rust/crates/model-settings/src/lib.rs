@@ -111,7 +111,7 @@ impl Settings {
             "auto" => ("auto", "auto"),
             "whisper" => ("whisper", "auto"),
             "gigaam" => ("gigaam", "auto"),
-            "tinyasr" | "gigaam-v4" => ("external", &self.batch),
+            "tinyasr" | "gigaam-v4" | "hybrid-v4-turbo" => ("external", &self.batch),
             id => ("whisper", id),
         }
     }
@@ -120,10 +120,9 @@ impl Settings {
         if self.live != "auto" && !WHISPER.contains(&self.live.as_str()) {
             return Err("Недоступная модель субтитров");
         }
-        if !matches!(
-            self.batch.as_str(),
-            "auto" | "whisper" | "gigaam" | "gigaam-v4" | "tinyasr"
-        ) && !WHISPER.contains(&self.batch.as_str())
+        if self.batch_selection().0 == "whisper"
+            && self.batch != "whisper"
+            && !WHISPER.contains(&self.batch.as_str())
         {
             return Err("Недоступная модель финальной расшифровки");
         }
@@ -239,7 +238,7 @@ mod tests {
     #[test]
     fn external_batch_does_not_change_live_or_post() {
         let dir = tempfile::tempdir().unwrap();
-        for model in ["gigaam-v4", "tinyasr"] {
+        for model in ["gigaam-v4", "tinyasr", "hybrid-v4-turbo"] {
             let config = Settings {
                 batch: model.into(),
                 ..Settings::default()
