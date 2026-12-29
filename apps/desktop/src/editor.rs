@@ -1,3 +1,4 @@
+pub(crate) mod summary_compare;
 use domain::{body_fingerprint, GlossaryKind, GlossaryScope};
 use meetingraft_ffi::{FfiGlossaryKind, FfiGlossaryScope, FfiGlossaryTerm, MeetingCore};
 use serde::{Deserialize, Serialize};
