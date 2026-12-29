@@ -1,3 +1,4 @@
+import { SummaryCompare } from "./SummaryCompare";
 import { CitedText } from "./Daily";
 import { Summaries } from "./Summaries";
 import { Dictionary } from "./Dictionary";
@@ -45,6 +46,7 @@ interface Detail {
     body: string;
     stale: boolean;
     playback?: number | null;
+    brief_version?: number | null;
     template?: string | null;
   }[];
 }
@@ -181,6 +183,12 @@ function Details({
               </option>
             ))}
           </select>
+          <SummaryCompare
+            key={index}
+            id={m.id}
+            docs={detail.documents}
+            selected={doc.artifact}
+          />
           {doc.version != null && m.duration !== null && (
             <div className="flex items-center flex-wrap gap-2">
               <Button

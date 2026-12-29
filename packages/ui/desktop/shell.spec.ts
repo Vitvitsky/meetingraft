@@ -1609,3 +1609,144 @@ test("Глоссарий сохраняет область, поддержива
   await page.getByText("Удалить", { exact: true }).click();
   await expect(page.getByText("Добавьте первый термин")).toBeVisible();
 });
+
+test("Итоги · изменения, версия источника, аудио и контекст", async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    const docs = [7, 6, 5].map((v) => ({
+      artifact: "b" + v,
+      title: "Итоги · v" + v,
+      brief_version: v,
+      body: "Проверить запуск",
+      created: 1700000000000 + v,
+      template: "builtin.brief",
+    }));
+    const cell = (text: string, highlights: number[] = []) => ({
+      text,
+      highlights,
+      line: 1,
+      heading: false,
+    });
+    Object.defineProperty(window, "__TAURI__", {
+      value: {
+        window: { getCurrentWindow: () => ({ setTheme: async () => {} }) },
+        core: {
+          invoke: async (command: string, args: Record<string, unknown>) => {
+            switch (command) {
+              case "library_list":
+                return [
+                  {
+                    id: "demo",
+                    title: "Планирование",
+                    startedAt: 1700000000000,
+                    duration: 90000,
+                    hasFinal: true,
+                    artifactCount: 4,
+                  },
+                ];
+              case "library_detail":
+                return {
+                  channels: ["system"],
+                  documents: [
+                    ...docs,
+                    { artifact: "mail", title: "Письмо", body: "Текст" },
+                  ],
+                };
+              case "summary_compare":
+                if (args.id !== "demo" || args.after !== "b7")
+                  throw "Неверная версия";
+                return [
+                  {
+                    before: cell("Проверить запуск отчёта", [2]),
+                    after: cell("Проверить запуск Airflow", [2]),
+                    changed: true,
+                  },
+                  {
+                    before: cell("Проверить Grafana"),
+                    after: cell("Проверить Grafana"),
+                    changed: false,
+                  },
+                ];
+              case "summary_sources": {
+                if (args.artifact === "b5")
+                  throw "Исходная расшифровка изменилась";
+                const version = args.artifact === "b7" ? 7 : 6;
+                return {
+                  editor: {
+                    version,
+                    speakers: [],
+                    rows: [
+                      "До встречи",
+                      "Проверить запуск",
+                      "Следующий вопрос",
+                    ].map((text, index) => ({
+                      text,
+                      index,
+                      start: index * 84000,
+                      end: index * 84000 + 2000,
+                      audio: version === 7,
+                      channel: "system",
+                    })),
+                  },
+                  cited: version === 6 ? 1 : null,
+                  matches: [1],
+                };
+              }
+              case "editor_audio": {
+                sessionStorage.setItem(
+                  "played",
+                  JSON.stringify([args.id, args.version, args.index]),
+                );
+                const buf = new ArrayBuffer(32004);
+                new DataView(buf).setUint32(0, 16000, true);
+                return buf;
+              }
+              case "recording_status":
+                return null;
+              default:
+                throw "Неожиданная команда";
+            }
+          },
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByText("Сравнить итоги", { exact: true }).click();
+  const panel = page.getByRole("dialog");
+  await expect(panel.getByLabel("Ранняя версия")).toHaveValue("b6");
+  await expect(panel.getByLabel("Поздняя версия")).toHaveValue("b7");
+  await expect(panel.locator("del")).toHaveText("отчёта");
+  await expect(panel.locator("ins")).toHaveText("Airflow");
+  await expect(panel.getByText("Проверить Grafana")).toHaveCount(0);
+  await panel.getByLabel(/Только различия/).uncheck();
+  await expect(panel.getByText("Проверить Grafana")).toHaveCount(2);
+  await page.screenshot({ path: info.outputPath("summary-light.png") });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 740, height: 510 });
+  await panel.getByRole("button", { name: /К репликам v7 .*Airflow/ }).click();
+  await expect(panel.getByText("Возможные источники")).toBeVisible();
+  await panel.getByLabel("Прослушать 01:24").click();
+  await expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem("played")))
+    .toBe('["demo",7,1]');
+  await panel.getByText("В контексте").click();
+  await expect(panel.getByText("Следующий вопрос")).toBeVisible();
+  await expect(panel.locator('[data-focus="true"]')).toBeInViewport();
+  expect(await panel.evaluate((n) => n.scrollWidth - n.clientWidth)).toBe(0);
+  await page.screenshot({ path: info.outputPath("summary-dark.png") });
+  await panel.getByLabel("Поиск по расшифровке").fill("вопрос");
+  await expect(panel.getByText("До встречи")).toHaveCount(0);
+  await panel.getByText("К сравнению").click();
+  await panel.getByRole("button", { name: /К репликам v6 .*отчёта/ }).click();
+  await expect(panel.getByText("Ссылка из итогов")).toBeVisible();
+  await expect(panel.getByText(/Аудио недоступно/)).toBeVisible();
+  await panel.getByLabel("Ранняя версия").selectOption("b5");
+  await panel.getByRole("button", { name: /К репликам v5 .*отчёта/ }).click();
+  await expect(
+    panel.getByText("Исходная расшифровка изменилась"),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+});

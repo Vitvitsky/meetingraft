@@ -40,6 +40,7 @@ struct Document {
     body: String,
     stale: bool,
     playback: Option<u32>,
+    brief_version: Option<u32>,
     template: Option<String>,
 }
 
@@ -120,6 +121,7 @@ fn read_detail(
             body: t.body_markdown,
             stale: false,
             playback: None,
+            brief_version: None,
             template: None,
         })
         .collect();
@@ -137,6 +139,7 @@ fn read_detail(
                 .and_then(|d| d.version)
         });
         documents.push(Document {
+            brief_version: a.source_version.filter(|_| a.kind == ArtifactKind::Brief),
             playback: playback
                 .filter(|_| a.kind == ArtifactKind::Brief && a.body_markdown.contains(" · #")),
             template: Some(a.template_id),
@@ -175,6 +178,7 @@ fn read_detail(
             body,
             stale: false,
             playback: None,
+            brief_version: None,
             template: None,
         });
     }
@@ -202,6 +206,8 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
             summaries::summary_generate,
             summaries::summary_status,
             summaries::summary_save,
+            editor::summary_compare::summary_compare,
+            editor::summary_compare::summary_sources,
             training::training_catalog,
             training::training_start,
             training::training_progress,

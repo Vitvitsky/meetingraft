@@ -1,0 +1,145 @@
+.library .mr-dialog:has(.sc-panel) {
+  width: min(1090px, 95vw);
+  height: min(850px, 93vh);
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.sc-panel,
+.sc-results:not([hidden]),
+.sc-source {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 12px;
+  flex: 1;
+}
+.sc-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.sc-select label {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  font-weight: 600;
+  color: var(--mut);
+  font-size: 13px;
+}
+.sc-select select {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--fg);
+  padding: 9px;
+  font-size: 14px;
+  width: 100%;
+  min-width: 0;
+}
+.sc-tools {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.sc-tools label {
+  cursor: pointer;
+}
+.sc-tools .mr-field {
+  margin-left: auto;
+  max-width: 100%;
+}
+.sc-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  border-block: 1px solid var(--line);
+}
+.sc-pair,
+.sc-row {
+  line-height: 1.55;
+  font-size: 15px;
+}
+.sc-pair + .sc-pair,
+.sc-row + .sc-row {
+  border-top: 1px solid var(--line);
+}
+.sc-pair > div,
+.sc-row {
+  padding: 14px 10px;
+}
+.sc-pair > div {
+  white-space: pre-wrap;
+}
+.sc-pair .mr-button {
+  display: flex;
+  font-size: 13px;
+  margin-top: 6px;
+  padding: 4px 6px;
+}
+.sc-minus,
+.sc-plus,
+.sc-pair del,
+.sc-pair ins {
+  padding: 1px 3px;
+  border-radius: 4px;
+}
+.sc-minus,
+.sc-pair del {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 10%, transparent);
+}
+.sc-plus,
+.sc-pair ins {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 11%, transparent);
+}
+.sc-tools small,
+.sc-empty {
+  color: var(--mut);
+  font-size: 13px;
+}
+.sc-empty {
+  background: var(--soft);
+  text-align: center;
+}
+.sc-source blockquote {
+  margin: 0;
+  padding: 10px 14px;
+  background: var(--soft);
+  border-inline-start: 3px solid var(--ac);
+  max-height: 14vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.sc-row[data-focus="true"] {
+  background: var(--tint);
+}
+.sc-row .mr-button time {
+  color: inherit;
+  font: 13px var(--mono);
+}
+.sc-row .sc-tools {
+  margin-bottom: 8px;
+}
+@media (max-height: 620px) {
+  .library .mr-dialog:has(.sc-panel) {
+    padding: 12px;
+  }
+  .library .mr-dialog:has(.sc-panel) > p {
+    margin: 4px 0 8px;
+    font-size: 12px;
+  }
+  .sc-panel,
+  .sc-results:not([hidden]),
+  .sc-source {
+    gap: 6px;
+  }
+  .sc-tools {
+    gap: 6px;
+  }
+}
