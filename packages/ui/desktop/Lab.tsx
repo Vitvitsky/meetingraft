@@ -76,14 +76,109 @@ type Run = Review & {
   preview: boolean;
   models: string[];
   elapsed: number[];
+  timings?: {
+    load_ms: number;
+    clip_us: number[];
+    first_ms: (number | null)[];
+  }[];
   rows: Row[];
 };
+const engines = new Map([
+  ["tinyasr", "TinyASR"],
+  ["tinyasr-live", "TinyASR · поток"],
+  ["gigaam-v4", "GigaAM v4"],
+  ["gigaam-v4-live", "GigaAM v4 · поток"],
+]);
+const supports = (m: string, lang: string) =>
+  m === "gigaam"
+    ? lang === "ru"
+    : !engines.has(m) || lang === "ru" || lang === "en";
 const name = (m: string) => {
   const [base, key] = m.split("@");
-  return m === "gigaam"
-    ? "GigaAM v3"
-    : "Whisper " + base + (key ? " · " + key.slice(0, 8) : "");
+  return (
+    engines.get(m) ??
+    (m === "gigaam"
+      ? "GigaAM v3"
+      : "Whisper " + base + (key ? " · " + key.slice(0, 8) : ""))
+  );
 };
+function Performance({ run, review }: { run: Run; review: Review }) {
+  const audioMs = run.rows.reduce((sum, r) => sum + r.end - r.start, 0);
+  if (!run.timings?.length) return null;
+  return (
+    <>
+      <div className="lab-speed">
+        <table aria-label="Сравнение распознавания">
+          <thead>
+            <tr>
+              {[
+                "Модель",
+                "WER",
+                "С текстом",
+                "Загрузка",
+                "Медиана",
+                "P95",
+                "Скорость",
+                "Первый текст",
+              ].map((label) => (
+                <th key={label}>{label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {run.timings.map((t, i) => {
+              const sorted = [...t.clip_us].sort((a, b) => a - b);
+              const total = sorted.reduce((a, b) => a + b, 0);
+              const ms = (p: number) =>
+                Math.round(sorted[Math.ceil(sorted.length * p) - 1] / 1000) +
+                " мс";
+              const first = t.first_ms
+                .filter((v): v is number => v !== null)
+                .sort((a, b) => a - b);
+              return (
+                <tr key={run.models[i]}>
+                  <th scope="row">{name(run.models[i])}</th>
+                  <td>{review.totals ? percent(review.totals[i]) : "—"}</td>
+                  <td>
+                    {run.rows.filter((r) => r.texts[i].trim()).length}/
+                    {run.rows.length}
+                  </td>
+                  <td>{t.load_ms} мс</td>
+                  <td>{ms(0.5)}</td>
+                  <td>{ms(0.95)}</td>
+                  <td>
+                    {total ? ((audioMs * 1000) / total).toFixed(2) + "×" : "—"}
+                  </td>
+                  <td>
+                    {first.length
+                      ? first[Math.ceil(first.length / 2) - 1] + " мс"
+                      : "—"}
+                    {run.models[i].endsWith("-live") &&
+                      " (" + first.length + "/" + sorted.length + ")"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <details>
+        <summary>Как читать время и скорость</summary>
+        <small>
+          WER учитывает только проверенные реплики. «С текстом» показывает число
+          непустых ответов из всех фрагментов, включая возможный шум. Время
+          измерено на всех фрагментах. Загрузка включает запуск движка. Медиана
+          и P95 показывают, за сколько обработаны 50% и 95% готовых фрагментов,
+          включая передачу звука, без загрузки. Скорость 2× означает две секунды
+          звука за секунду работы. В режиме «поток» подаём звук по 100 мс без
+          ожидания. Первый текст — медиана длительности звука до первого
+          непустого результата до завершения потока. В скобках указано, на
+          скольких фрагментах он появился. Это не задержка живых субтитров.
+        </small>
+      </details>
+    </>
+  );
+}
 const date = (ms: number) => new Date(ms).toLocaleString("ru-RU");
 function Results({
   run,
@@ -258,15 +353,19 @@ function Results({
             <small>Слов в эталоне · {review.totals[0].words}</small>
           )}
         </div>
+        <Performance run={run} review={review} />
         {review.totals ? (
-          <div className="lab-choices">
-            {review.totals.map((s, i) => (
-              <div key={run.models[i]}>
-                <span>{name(run.models[i])}</span> <b>{percent(s)}</b>
-                <small>{counts(s)}</small>
-              </div>
-            ))}
-          </div>
+          <details open={!run.timings?.length}>
+            <summary>Ошибки по моделям</summary>
+            <div className="lab-choices">
+              {review.totals.map((s, i) => (
+                <div key={run.models[i]}>
+                  <span>{name(run.models[i])}</span> <b>{percent(s)}</b>
+                  <small>{counts(s)}</small>
+                </div>
+              ))}
+            </div>
+          </details>
         ) : (
           <small>Подтвердите первый эталон, чтобы оценить модели.</small>
         )}
@@ -636,7 +735,8 @@ export function Lab({
           set(c);
           pick(
             c.models.filter(
-              (m) => !m.includes("@") && (m !== "gigaam" || language === "ru"),
+              (m) =>
+                !m.includes("@") && !engines.has(m) && supports(m, language),
             ),
           );
         }
@@ -850,8 +950,7 @@ export function Lab({
                   disabled={busy}
                   onChange={(e) => {
                     lang(e.target.value);
-                    if (e.target.value !== "ru")
-                      pick(ids.filter((m) => m !== "gigaam"));
+                    pick(ids.filter((m) => supports(m, e.target.value)));
                   }}
                 >
                   <option value="ru">Русский</option>
@@ -863,7 +962,7 @@ export function Lab({
                 {catalog.models.map((m) => (
                   <button
                     key={m}
-                    disabled={busy || (m === "gigaam" && language !== "ru")}
+                    disabled={busy || !supports(m, language)}
                     aria-pressed={ids.includes(m)}
                     onClick={() =>
                       pick(
@@ -878,9 +977,11 @@ export function Lab({
                     <small>
                       {m === "gigaam"
                         ? "Только русский"
-                        : m.includes("@")
-                          ? "Обученная копия"
-                          : "RU · EN · ES"}
+                        : engines.has(m)
+                          ? "RU · EN"
+                          : m.includes("@")
+                            ? "Обученная копия"
+                            : "RU · EN · ES"}
                     </small>
                   </button>
                 ))}
@@ -890,6 +991,20 @@ export function Lab({
                 одинаковый звук. Результаты и выборы хранятся рядом с записью и
                 удаляются вместе с аудио.
               </p>
+              <details>
+                <summary>Локальные движки TinyASR и GigaAM v4</summary>
+                <small>
+                  Они получают звук только при выборе для сравнения. Для
+                  установки из корня проекта выполните нужную команду и откройте
+                  Лабораторию заново. Потребуется интернет для загрузки файлов.
+                </small>
+                <p>
+                  <code>bash scripts/install-lab-asr.sh tinyasr</code> · GPLv3
+                </p>
+                <p>
+                  <code>bash scripts/install-lab-asr.sh gigaam-v4</code> · MIT
+                </p>
+              </details>
               {ids.length < 2 && (
                 <Feedback message="Выберите минимум две установленные модели для этого языка." />
               )}

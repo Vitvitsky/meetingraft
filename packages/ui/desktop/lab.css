@@ -229,3 +229,26 @@
   font-size: 30px;
   font-variant-numeric: tabular-nums;
 }
+.lab-speed {
+  overflow-x: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.lab-speed table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.lab-speed :is(th, td) {
+  padding: 9px 7px;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+}
+.lab-speed th:first-child {
+  text-align: left;
+}
+.lab-speed thead {
+  color: var(--mut);
+}

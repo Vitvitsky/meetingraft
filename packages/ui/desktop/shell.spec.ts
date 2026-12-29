@@ -585,7 +585,7 @@ test("Лаборатория · сравнение, отмена, голосов
   page,
 }, info) => {
   await page.addInitScript(() => {
-    const models = ["base", "large-v3-turbo", "gigaam"];
+    const models = ["base", "large-v3-turbo", "tinyasr-live"];
     const rows = [
       {
         channel: "mic",
@@ -651,7 +651,7 @@ test("Лаборатория · сравнение, отмена, голосов
                 return null;
               case "lab_catalog":
                 return {
-                  models,
+                  models: [...models, "gigaam", "gigaam-v4"],
                   references: JSON.parse(
                     sessionStorage.getItem("examples") ?? "[]",
                   ),
@@ -692,6 +692,13 @@ test("Лаборатория · сравнение, отмена, голосов
                       models,
                       created: 1700000000000,
                       elapsed: [4310, 11945, 2000],
+                      timings: models.map((m) => ({
+                        load_ms: 450,
+                        clip_us: [120000, 350000],
+                        first_ms: m.endsWith("-live")
+                          ? [900, null]
+                          : [null, null],
+                      })),
                       preview: false,
                       rows,
                       block_reader: true,
@@ -755,8 +762,15 @@ test("Лаборатория · сравнение, отмена, голосов
   await page.getByText("Лаборатория", { exact: true }).click();
   await page.getByLabel("Язык записи").selectOption("en");
   await expect(page.getByRole("button", { name: /GigaAM v3/ })).toBeDisabled();
+  await page.getByRole("button", { name: /TinyASR · поток/ }).click();
+  await page.getByLabel("Язык записи").selectOption("es");
+  for (const name of [/TinyASR · поток/, /GigaAM v4/]) {
+    const option = page.getByRole("button", { name });
+    await expect(option).toBeDisabled();
+    await expect(option).toHaveAttribute("aria-pressed", "false");
+  }
   await page.getByLabel("Язык записи").selectOption("ru");
-  await page.getByRole("button", { name: /GigaAM v3/ }).click();
+  await page.getByRole("button", { name: /TinyASR · поток/ }).click();
   await page.getByLabel("Объём сравнения").selectOption("full");
   await page.getByText("Сравнить модели").click();
   await page.getByText("Отменить", { exact: true }).click();
@@ -769,6 +783,12 @@ test("Лаборатория · сравнение, отмена, голосов
   await expect(page.getByText("Остановить")).toBeVisible();
   await page.getByText("Остановить").click();
   await expect(page.getByText("WER · проверено 0 из 2")).toBeVisible();
+  const speed = page.getByRole("table", { name: "Сравнение распознавания" });
+  await expect(speed.getByText("900 мс (1/2)")).toBeVisible();
+  await expect(speed.getByText("17.87×")).toHaveCount(3);
+  await expect(speed.getByText("2/2", { exact: true })).toHaveCount(3);
+  await expect(speed.getByText("120 мс")).toHaveCount(3);
+  await expect(speed.getByText("350 мс")).toHaveCount(3);
   await page.getByText("Создать эталон").click();
   const draft = page.getByLabel("Текст эталона");
   await expect(draft).toHaveValue("Проверим новый релиз LLM.");
@@ -784,7 +804,7 @@ test("Лаборатория · сравнение, отмена, голосов
   await expect(page.getByText("WER 0%")).toBeVisible();
   await page.screenshot({ path: info.outputPath("lab.png") });
   await page.getByLabel("Следующая реплика").click();
-  await page.getByRole("button", { name: /GigaAM v3/ }).click();
+  await page.getByRole("button", { name: /TinyASR · поток/ }).click();
   await page.getByText("Собранный текст").click();
   await expect(page.getByLabel("Эталонная расшифровка")).toHaveValue(
     "00:00:01 · Микрофон\nПроверим новый релиз LLM!",
