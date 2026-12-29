@@ -203,25 +203,39 @@ pub(crate) struct DisplayRun {
     #[serde(flatten)]
     review: Review,
     corrections: Vec<Vec<Option<String>>>,
+    conflicts: Vec<std::collections::BTreeMap<String, Vec<usize>>>,
 }
 
 fn display(run: Run, refs: &[Reference], terms: &[domain::GlossaryTerm]) -> DisplayRun {
     let engine =
         glossary::GlossaryEngine::from_terms(glossary::active_terms(terms, Some(&run.meeting)));
+    let mut conflicts = Vec::with_capacity(run.rows.len());
     let corrections = run
         .rows
         .iter()
         .map(|row| {
-            row.texts
+            let mut terms = std::collections::BTreeMap::new();
+            let corrections = row
+                .texts
                 .iter()
-                .map(|raw| {
+                .enumerate()
+                .map(|(i, raw)| {
                     let text = engine.normalize_caption(raw);
+                    for (term, count) in engine.mentions(&text) {
+                        terms
+                            .entry(term)
+                            .or_insert_with(|| vec![0; row.texts.len()])[i] = count;
+                    }
                     (text != *raw).then_some(text)
                 })
-                .collect()
+                .collect();
+            terms.retain(|_, counts| counts.windows(2).any(|p| p[0] != p[1]));
+            conflicts.push(terms);
+            corrections
         })
         .collect();
     DisplayRun {
+        conflicts,
         review: review(run, refs),
         corrections,
     }
@@ -451,6 +465,11 @@ mod tests {
         };
         let data = display(run, &[reference], std::slice::from_ref(&term));
         assert_eq!(data.corrections[0], vec![Some("Airflow".into()), None]);
+        assert!(data.conflicts[0].is_empty());
+        let mut repeated = read(tmp.path(), "demo", &data.review.run.id).unwrap();
+        repeated.rows[0].texts = vec!["эйрфлоу Airflow".into(), "Airflower".into()];
+        let diff = display(repeated, &[], std::slice::from_ref(&term));
+        assert_eq!(diff.conflicts[0]["Airflow"], [2, 0]);
         let json = serde_json::to_value(&data).unwrap();
         assert_eq!(json["rows"][0]["texts"][0], "эйрфлоу");
         assert_eq!(json["totals"][0]["rate"], 1.);

@@ -576,7 +576,7 @@ fn prepare(
         let job = core.start_local_rebuild(
             id.clone(),
             current.reprocess.then_some(version),
-            crate::lab::batch::create(root, model),
+            crate::lab::batch::create(root, model, &id)?,
             model.into(),
         );
         return Ok(Job {

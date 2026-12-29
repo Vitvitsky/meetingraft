@@ -19,6 +19,7 @@ import {
 import { Button, Badge, Comparison, Feedback, Modal } from "../src";
 import { invoke } from "./bridge";
 import { useSegmentPlayer } from "./segmentPlayer";
+import { batchNames } from "./Models";
 import "./lab.css";
 import { Dataset } from "./Dataset";
 
@@ -80,6 +81,7 @@ type Row = {
   choice: number | "all" | null;
 };
 type Run = Review & {
+  conflicts?: Record<string, number[]>[];
   corrections?: (string | null)[][];
   comparison: { same: boolean; spoken: boolean[]; highlights: number[][] }[];
   block_reader: boolean;
@@ -100,15 +102,17 @@ type Run = Review & {
   rows: Row[];
 };
 const engines = new Map([
-  ["tinyasr", "TinyASR · по паузам"],
+  ...Object.entries(batchNames),
+  ["gigaam-v4-15s", "GigaAM v4 · окна 15 с"],
+  ["gigaam-v4-30s", "GigaAM v4 · окна 30 с"],
   ["tinyasr-15s", "TinyASR · окна 15 с"],
   ["tinyasr-30s", "TinyASR · окна 30 с"],
   ["tinyasr-live", "TinyASR · поток"],
-  ["gigaam-v4", "GigaAM v4"],
+
   ["gigaam-v4-live", "GigaAM v4 · поток"],
 ]);
 const supports = (m: string, lang: string) =>
-  m === "gigaam"
+  m === "gigaam" || m === "hybrid-v4-turbo"
     ? lang === "ru"
     : !engines.has(m) || lang === "ru" || lang === "en";
 const name = (m: string) => {
@@ -123,7 +127,8 @@ const name = (m: string) => {
 function Performance({ run, review }: { run: Run; review: Review }) {
   const audioMs = run.rows.reduce((sum, r) => sum + r.end - r.start, 0);
   if (!run.timings?.length) return null;
-  const baseline = run.models.indexOf("tinyasr");
+  const baseline = (id: string) =>
+    run.models.indexOf(id.startsWith("gigaam-v4") ? "gigaam-v4" : "tinyasr");
   return (
     <>
       <div className="lab-speed">
@@ -191,19 +196,19 @@ function Performance({ run, review }: { run: Run; review: Review }) {
           <small key={run.models[i]}>
             <strong>{name(run.models[i])}</strong> · {t.clip_us.length} окон ·
             слов вне реплик {t.outside}
-            {baseline >= 0 && (
+            {baseline(run.models[i]) >= 0 && (
               <>
                 {" "}
                 · появились ответы{" "}
                 {
                   run.comparison.filter(
-                    (c) => !c.spoken[baseline] && c.spoken[i],
+                    (c) => !c.spoken[baseline(run.models[i])] && c.spoken[i],
                   ).length
                 }{" "}
                 · исчезли{" "}
                 {
                   run.comparison.filter(
-                    (c) => c.spoken[baseline] && !c.spoken[i],
+                    (c) => c.spoken[baseline(run.models[i])] && !c.spoken[i],
                   ).length
                 }{" "}
                 относительно нарезки по паузам
@@ -215,9 +220,10 @@ function Performance({ run, review }: { run: Run; review: Review }) {
       <details>
         <summary>Как читать время и скорость</summary>
         <small>
-          Для окон время указано за окно, для нарезки по паузам — за реплику.
-          Скорость учитывает фактически обработанный звук, включая паузы внутри
-          окон. Слова за границами исходных реплик исключены из сравнения. WER
+          Время гибрида — сумма времени обеих моделей и выбора ответа. Для окон
+          время указано за окно, для нарезки по паузам — за реплику. Скорость
+          учитывает фактически обработанный звук, включая паузы внутри окон.
+          Слова за границами исходных реплик исключены из сравнения. WER
           учитывает только проверенные реплики. «С текстом» показывает число
           ответов со словами из всех фрагментов, включая возможный шум. Время
           измерено на всех фрагментах. Загрузка включает запуск движка. Медиана
@@ -324,8 +330,15 @@ function Results({
   const missed = all.filter((i) => run.comparison[i].spoken.some((v) => !v));
   const suggested = run.corrections?.[index] ?? [];
   const corrected = all.filter((i) => run.corrections?.[i]?.some(Boolean));
+  const conflicts = run.conflicts?.[index] ?? {};
+  const disputed = all.filter(
+    (i) => Object.keys(run.conflicts?.[i] ?? {}).length > 0,
+  );
   const options = [
     { value: "all", label: "Все реплики", items: all },
+    ...(disputed.length
+      ? [{ value: "terms", label: "Расхождения по терминам", items: disputed }]
+      : []),
     { value: "missing", label: "Есть пропуск", items: missed },
     ...(corrected.length
       ? [
@@ -345,7 +358,7 @@ function Results({
   const only = mode === "diff";
   const visible = only
     ? differences
-    : options.find((o) => o.value === mode)!.items;
+    : (options.find((o) => o.value === mode)?.items ?? all);
   function changeFilter(value: string) {
     const next =
       value === "diff"
@@ -684,6 +697,27 @@ function Results({
             </Button>
           </div>
           {player.error && <Feedback error message={player.error} />}
+          {Object.keys(conflicts).length > 0 && (
+            <section
+              className="lab-score lab-terms"
+              aria-label="Расхождения по терминам"
+            >
+              <strong>Расхождения по терминам</strong>
+              <small>
+                Число упоминаний после замен глоссария. Сверьте с аудио.
+              </small>
+              {Object.entries(conflicts).map(([term, counts]) => (
+                <div key={term} className="lab-flex">
+                  <mark>{term}</mark>
+                  {counts.map((n, i) => (
+                    <span key={i} data-absent={!n}>
+                      {name(run.models[i])} · {n}
+                    </span>
+                  ))}
+                </div>
+              ))}
+            </section>
+          )}
           {suggested.some(Boolean) && (
             <section className="lab-score" aria-label="Замены глоссария">
               <strong>С глоссарием</strong>
@@ -943,7 +977,13 @@ function Results({
               row.texts.map((text, i) => (
                 <Comparison
                   key={i}
-                  model={name(run.models[i])}
+                  model={
+                    run.models[i] === "hybrid-v4-turbo"
+                      ? text === row.texts[run.models.indexOf("gigaam-v4")]
+                        ? "Гибрид · выбран GigaAM v4"
+                        : "Гибрид · выбран Whisper"
+                      : name(run.models[i])
+                  }
                   duration={
                     current && !marked
                       ? "WER " + percent(current.scores[i])
@@ -1264,6 +1304,22 @@ export function Lab({
                   <option value="es">Español</option>
                 </select>
               </div>
+              {catalog.models.includes("hybrid-v4-turbo") && (
+                <Button
+                  disabled={busy || language !== "ru"}
+                  onClick={() =>
+                    pick([
+                      "gigaam-v4",
+                      "gigaam-v4-15s",
+                      "gigaam-v4-30s",
+                      "large-v3-turbo",
+                      "hybrid-v4-turbo",
+                    ])
+                  }
+                >
+                  Сравнить гибрид и окна GigaAM
+                </Button>
+              )}
               {catalog.models.includes("tinyasr-30s") &&
                 catalog.models.includes("tinyasr-15s") &&
                 catalog.models.includes("tinyasr") && (
@@ -1293,7 +1349,7 @@ export function Lab({
                     <FlaskConical />
                     <strong>{name(m)}</strong>
                     <small>
-                      {m === "gigaam"
+                      {m === "gigaam" || m === "hybrid-v4-turbo"
                         ? "Только русский"
                         : engines.has(m)
                           ? "RU · EN"
@@ -1306,10 +1362,17 @@ export function Lab({
               </div>
               <p>
                 Реплики выделяются по паузам отдельно на каждой дорожке. В окнах
-                TinyASR слышит и промежутки между ними. Слово попадает в реплику
-                по середине его временного интервала. Пустой ответ считается
-                пропуском, даже если на фрагменте был шум.
+                GigaAM и TinyASR слышат и промежутки между ними. Слово попадает
+                в реплику по середине его временного интервала. Пустой ответ
+                считается пропуском, даже если на фрагменте был шум.
               </p>
+              {ids.includes("hybrid-v4-turbo") && (
+                <p>
+                  В сравнении появятся обе исходные модели. Гибрид берёт ответ
+                  Whisper, если есть общий контекст и новый термин без потери
+                  других. Иначе остаётся GigaAM по паузам.
+                </p>
+              )}
               <details>
                 <summary>Локальные движки TinyASR и GigaAM v4</summary>
                 <small>

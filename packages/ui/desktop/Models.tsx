@@ -293,8 +293,8 @@ export function Models({ onDirty }: { onDirty: (value: boolean) => void }) {
             <span>
               Финальная расшифровка
               <small>
-                Авто использует Whisper. GigaAM v4 и TinyASR работают локально с
-                русской речью.
+                Авто использует Whisper. Гибрид сравнивает каждую реплику на
+                русском в двух моделях и учитывает глоссарий.
               </small>
             </span>
             <select
@@ -443,6 +443,11 @@ export function Models({ onDirty }: { onDirty: (value: boolean) => void }) {
   );
 }
 
+export const batchNames: Record<string, string> = {
+  "gigaam-v4": "GigaAM v4 · по паузам",
+  tinyasr: "TinyASR · по паузам",
+  "hybrid-v4-turbo": "Гибрид · GigaAM v4 + Whisper large-v3-turbo",
+};
 export function BatchOptions({
   snapshot,
   value,
@@ -467,7 +472,7 @@ export function BatchOptions({
       ))}
       {extra.map((id) => (
         <option key={id} value={id}>
-          {id === "gigaam-v4" ? "GigaAM v4" : "TinyASR"} · по паузам
+          {batchNames[id] ?? id}
         </option>
       ))}
       {!["auto", "whisper", ...whisper, ...extra].includes(value) && (

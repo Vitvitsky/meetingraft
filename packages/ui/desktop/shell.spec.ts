@@ -169,7 +169,7 @@ test("Независимые назначения и несколько лока
                 ? JSON.parse(saved)
                 : { live: "auto", batch: "auto", post: null, profiles: [] },
               persisted: !!saved,
-              external: ["tinyasr", "gigaam-v4"],
+              external: ["tinyasr", "gigaam-v4", "hybrid-v4-turbo"],
               inventory: {
                 automatic: "ggml-large-v3-turbo.bin",
                 whisper: ["base", "large-v3-turbo"],
@@ -190,6 +190,9 @@ test("Независимые назначения и несколько лока
   await live.selectOption("base");
   await batch.selectOption("tinyasr");
   await batch.selectOption("gigaam-v4");
+  await batch.selectOption("hybrid-v4-turbo");
+  await expect(batch).toHaveValue("hybrid-v4-turbo");
+  await expect(live.locator('option[value="hybrid-v4-turbo"]')).toHaveCount(0);
   await expect(live).toHaveValue("base");
   await batch.selectOption("large-v3-turbo");
   for (const name of ["alpha", "beta"]) {
@@ -677,6 +680,9 @@ async function mockLab(page: Page) {
                     ...models,
                     "gigaam",
                     "gigaam-v4",
+                    "gigaam-v4-15s",
+                    "gigaam-v4-30s",
+                    "hybrid-v4-turbo",
                     "tinyasr",
                     "tinyasr-15s",
                     "tinyasr-30s",
@@ -731,6 +737,7 @@ async function mockLab(page: Page) {
                       preview: false,
                       rows,
                       block_reader: true,
+                      conflicts: [{ LLM: [1, 0, 1] }, {}],
                       corrections: [
                         ["Проверим новый релиз LLM.", null, null],
                         [null, null, null],
@@ -891,8 +898,22 @@ test("Лаборатория · сравнение, отмена, голосов
   await mockLab(page);
   await page.goto("/");
   await page.getByText("Лаборатория", { exact: true }).click();
+  await page.getByText("Сравнить гибрид и окна GigaAM").click();
+  for (const name of [
+    /Гибрид · GigaAM v4/,
+    /GigaAM v4 · окна 15 с/,
+    /GigaAM v4 · окна 30 с/,
+  ])
+    await expect(page.getByRole("button", { name })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   await page.getByText("Сравнить нарезку TinyASR").click();
-  for (const name of [/окна 15 с/, /окна 30 с/, /по паузам/])
+  for (const name of [
+    /TinyASR · окна 15 с/,
+    /TinyASR · окна 30 с/,
+    /TinyASR · по паузам/,
+  ])
     await expect(page.getByRole("button", { name })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -903,7 +924,7 @@ test("Лаборатория · сравнение, отмена, голосов
   await expect(page.getByRole("button", { name: /GigaAM v3/ })).toBeDisabled();
   await page.getByRole("button", { name: /TinyASR · поток/ }).click();
   await page.getByLabel("Язык записи").selectOption("es");
-  for (const name of [/TinyASR · поток/, /GigaAM v4/]) {
+  for (const name of [/TinyASR · поток/, /GigaAM v4 · по паузам/]) {
     const option = page.getByRole("button", { name });
     await expect(option).toBeDisabled();
     await expect(option).toHaveAttribute("aria-pressed", "false");
@@ -928,6 +949,8 @@ test("Лаборатория · сравнение, отмена, голосов
   await expect(speed.getByText("2/2", { exact: true })).toHaveCount(2);
   await expect(speed.getByText("120 мс")).toHaveCount(3);
   await expect(speed.getByText("350 мс")).toHaveCount(3);
+  await page.getByLabel("Фильтр реплик").selectOption("terms");
+  await expect(page.getByLabel("Расхождения по терминам")).toContainText("LLM");
   await page.getByLabel("Фильтр реплик").selectOption("glossary");
   await expect(page.getByLabel("Следующая реплика")).toBeDisabled();
   await page.getByText("В черновик эталона").click();

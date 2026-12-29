@@ -9,13 +9,19 @@ use crate::normalize;
 #[derive(Debug, Clone)]
 pub struct GlossaryEngine {
     terms: Vec<GlossaryTerm>,
+    surfaces: normalize::Index,
+    canonical: normalize::Index,
 }
 
 impl GlossaryEngine {
     /// Создаёт движок и располагает длинные surface-формы первыми.
     pub fn from_terms(mut terms: Vec<GlossaryTerm>) -> Self {
         terms.sort_by_key(|term| std::cmp::Reverse(term.surface.chars().count()));
-        Self { terms }
+        Self {
+            surfaces: normalize::Index::new(terms.iter().map(|t| t.surface.as_str())),
+            canonical: normalize::Index::new(terms.iter().map(|t| t.canonical.as_str())),
+            terms,
+        }
     }
 
     /// Заменяет целые surface-фразы на canonical-формы.
@@ -23,7 +29,30 @@ impl GlossaryEngine {
     /// Подсказки не участвуют: они существуют ради `initial_prompt` и
     /// готовый текст не трогают (Epic 19).
     pub fn normalize_caption(&self, text: &str) -> String {
-        normalize::normalize_with_kind(text, &self.terms, GlossaryKind::Replacement)
+        normalize::normalize_with_kind(text, &self.terms, &self.surfaces, GlossaryKind::Replacement)
+    }
+
+    /// Написания из словаря после замен. Подсказка учитывается только при явном совпадении.
+    pub fn mentions(&self, text: &str) -> std::collections::BTreeMap<String, usize> {
+        let mut found = std::collections::BTreeMap::new();
+        let mut cursor = 0;
+        while cursor < text.len() {
+            let matched = self
+                .canonical
+                .at(text, cursor)
+                .filter_map(|i| {
+                    let t = &self.terms[i];
+                    normalize::match_end(text, cursor, &t.canonical).map(|end| (end, &t.canonical))
+                })
+                .max_by_key(|(end, _)| *end);
+            if let Some((end, name)) = matched {
+                *found.entry(name.clone()).or_default() += 1;
+                cursor = end;
+            } else {
+                cursor += text[cursor..].chars().next().unwrap().len_utf8();
+            }
+        }
+        found
     }
 
     /// Собирает уникальные canonical-формы с приоритетом русского языка.
