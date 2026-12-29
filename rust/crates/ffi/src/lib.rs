@@ -1413,6 +1413,42 @@ fn open_recording(
     }
 }
 
+impl MeetingCore {
+    /// Повторный проход редактора Desktop без переноса журнала из прошлых версий.
+    pub fn start_editor_rebuild(&self, meeting_id: String, version: u32) -> String {
+        self.start_rebuild(meeting_id, "Вы".into(), "Система".into(), Some(version))
+    }
+
+    fn start_rebuild(
+        &self,
+        meeting_id: String,
+        mic_speaker_name: String,
+        system_speaker_name: String,
+        editor_version: Option<u32>,
+    ) -> String {
+        let guard = self.inner.lock().expect("meeting core poisoned");
+        let params = rebuild::RebuildParams {
+            editor_version,
+            data_root: guard.data_root.clone(),
+            meeting_id: meeting_id.clone(),
+            policy: guard.language_policy.clone(),
+            post_call_model: guard.post_call_whisper_model.clone(),
+            recognizer: guard.post_call_recognizer,
+            llm_engine: normalize_llm_engine(&guard.llm_engine).to_owned(),
+            llm_base_url: guard.llm_base_url.clone(),
+            llm_model_id: guard.llm_model_id.clone(),
+            mic_speaker_name,
+            system_speaker_name,
+        };
+        drop(guard);
+
+        let job_id = Uuid::new_v4().to_string();
+        self.jobs.start(job_id, meeting_id, move |handle| {
+            rebuild::run_rebuild(params, handle)
+        })
+    }
+}
+
 #[uniffi::export]
 impl MeetingCore {
     #[uniffi::constructor]
@@ -2963,38 +2999,11 @@ impl MeetingCore {
         mic_speaker_name: String,
         system_speaker_name: String,
     ) -> String {
-        self.start_rebuild(meeting_id, mic_speaker_name, system_speaker_name)
+        self.start_rebuild(meeting_id, mic_speaker_name, system_speaker_name, None)
     }
 
     pub fn start_final_rebuild(&self, meeting_id: String) -> String {
-        self.start_rebuild(meeting_id, "You".to_string(), "Others".to_string())
-    }
-
-    fn start_rebuild(
-        &self,
-        meeting_id: String,
-        mic_speaker_name: String,
-        system_speaker_name: String,
-    ) -> String {
-        let guard = self.inner.lock().expect("meeting core poisoned");
-        let params = rebuild::RebuildParams {
-            data_root: guard.data_root.clone(),
-            meeting_id: meeting_id.clone(),
-            policy: guard.language_policy.clone(),
-            post_call_model: guard.post_call_whisper_model.clone(),
-            recognizer: guard.post_call_recognizer,
-            llm_engine: normalize_llm_engine(&guard.llm_engine).to_owned(),
-            llm_base_url: guard.llm_base_url.clone(),
-            llm_model_id: guard.llm_model_id.clone(),
-            mic_speaker_name,
-            system_speaker_name,
-        };
-        drop(guard);
-
-        let job_id = Uuid::new_v4().to_string();
-        self.jobs.start(job_id, meeting_id, move |handle| {
-            rebuild::run_rebuild(params, handle)
-        })
+        self.start_rebuild(meeting_id, "You".to_string(), "Others".to_string(), None)
     }
 
     /// Состояние прохода; пустой `state` — задачи с таким id нет.

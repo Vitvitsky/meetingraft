@@ -15,6 +15,8 @@ use thiserror::Error;
 /// Ошибки store.
 #[derive(Debug, Error)]
 pub enum AudioManifestError {
+    #[error("Источник изменился или версия некорректна")]
+    RevisionConflict,
     #[error("sqlite: {0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error("io: {0}")]
@@ -859,8 +861,20 @@ impl AudioManifestStore {
             "DELETE FROM final_segments WHERE meeting_id = ?1 AND version = ?2",
             params![meeting_id, version],
         )?;
+        Self::insert_rows(&transaction, meeting_id, version, segments, false)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    fn insert_rows(
+        conn: &Connection,
+        meeting_id: &str,
+        version: u32,
+        segments: &[FinalSegment],
+        originals: bool,
+    ) -> Result<(), AudioManifestError> {
         {
-            let mut statement = transaction.prepare(
+            let mut statement = conn.prepare(
                 "INSERT INTO final_segments
                  (meeting_id, version, idx, start_ms, end_ms, channel, speaker_id,
                   speaker_source, text)
@@ -876,10 +890,56 @@ impl AudioManifestStore {
                     segment.channel.code(),
                     segment.speaker_id,
                     segment.speaker_source.code(),
-                    segment.text
+                    if originals && segment.text_edited {
+                        &segment.original_text
+                    } else {
+                        &segment.text
+                    }
                 ])?;
             }
         }
+        Ok(())
+    }
+
+    /// Публикуем новую версию, не перемещая правки из предыдущей.
+    /// При гонке или ошибке весь набор, включая поисковый индекс, откатывается.
+    pub fn append_editor_version(
+        &self,
+        source: u32,
+        before: &[FinalSegment],
+        doc: &FinalTranscript,
+        rows: &[FinalSegment],
+    ) -> Result<(), AudioManifestError> {
+        let id = &doc.meeting_id;
+        let transaction = self.conn.unchecked_transaction()?;
+        if rows.is_empty()
+            || source.checked_add(1) != Some(doc.version)
+            || self.next_final_version(id)? != doc.version
+            || self.list_final_segments(id, source)? != before
+        {
+            return Err(AudioManifestError::RevisionConflict);
+        }
+        let journal = self.list_segment_edits_for_version(id, source)?;
+        let edits = edits_by_position(&journal, source);
+        transaction.execute("INSERT INTO final_transcripts (meeting_id,version,body_markdown,created_at_ms) VALUES (?1,?2,?3,?4)",params![id,doc.version,doc.body_markdown,doc.created_at_ms as i64])?;
+        Self::insert_rows(&transaction, id, doc.version, rows, true)?;
+        for row in rows.iter().filter(|r| r.text_edited) {
+            let edit = edits
+                .get(&row.position())
+                .ok_or(AudioManifestError::RevisionConflict)?;
+            transaction.execute("INSERT INTO segment_edits (id,meeting_id,channel,start_ms,end_ms,original_text,edited_text,created_at_ms,applied_version,origin)
+                SELECT lower(hex(randomblob(16))),meeting_id,channel,start_ms,end_ms,original_text,edited_text,created_at_ms,?1,origin FROM segment_edits WHERE id=?2",params![doc.version,edit.id])?;
+        }
+        if self.list_final_segments(id, doc.version)? != rows {
+            return Err(AudioManifestError::RevisionConflict);
+        }
+        Self::index_text(
+            &transaction,
+            id,
+            "final",
+            &doc.version.to_string(),
+            &doc.body_markdown,
+        )?;
         transaction.commit()?;
         Ok(())
     }

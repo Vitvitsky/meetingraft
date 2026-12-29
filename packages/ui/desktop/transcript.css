@@ -174,3 +174,53 @@
 .tr-title small {
   white-space: nowrap;
 }
+.tr-bar,
+.tr-buttons {
+  flex-wrap: wrap;
+}
+.tr-row[data-duplicate="true"] {
+  box-shadow: inset 3px 0 #d39329;
+  background: color-mix(in srgb, #d39329 8%, transparent);
+}
+.tr-meta mark {
+  background: color-mix(in srgb, #d39329 19%, transparent);
+  color: var(--fg);
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+.tr-confirm {
+  background: var(--soft);
+  border-radius: 12px;
+  padding: 14px;
+  max-height: 55%;
+  overflow: auto;
+}
+.tr-confirm p,
+.tr-compare small {
+  color: var(--mut);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.tr-confirm p {
+  margin: 8px 0;
+}
+.tr-compare .tr-grid {
+  border-top: 1px solid var(--line);
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.tr-compare [data-changed="true"] {
+  background: var(--tint);
+}
+.tr-compare p {
+  user-select: text;
+  white-space: pre-wrap;
+  line-height: 1.55;
+}
+.tr-bar .tr-check {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 14px;
+}

@@ -26,6 +26,7 @@ use stt::{BatchTranscribeError, BatchTranscriber};
 /// Всё, что проходу нужно знать. Снимается с ядра **до** старта потока.
 #[derive(Debug, Clone)]
 pub struct RebuildParams {
+    pub editor_version: Option<u32>,
     pub data_root: PathBuf,
     pub meeting_id: String,
     pub policy: LanguagePolicy,
@@ -89,6 +90,11 @@ const PROGRESS_STEPS: u32 = 100;
 pub fn run_rebuild(params: RebuildParams, handle: &JobHandle) -> Result<(), String> {
     let mut store = AudioManifestStore::open(&params.data_root).map_err(|e| e.to_string())?;
 
+    let source = params
+        .editor_version
+        .map(|version| store.list_final_segments(&params.meeting_id, version))
+        .transpose()
+        .map_err(|e| e.to_string())?;
     let mut mic = store
         .read_session_pcm(&params.meeting_id, AudioChannel::Mic)
         .map_err(|e| e.to_string())?;
@@ -122,6 +128,7 @@ pub fn run_rebuild(params: RebuildParams, handle: &JobHandle) -> Result<(), Stri
     let mic_start = track_start(&store, &params.meeting_id, AudioChannel::Mic)?;
     let system_start = track_start(&store, &params.meeting_id, AudioChannel::System)?;
     // read_session_pcm склеивает чанки. При разрывах это уже не общая шкала.
+    let mut filtered = false;
     if !mic.is_empty()
         && !system.is_empty()
         && store
@@ -132,13 +139,17 @@ pub fn run_rebuild(params: RebuildParams, handle: &JobHandle) -> Result<(), Stri
         let chunks = store
             .list_chunks(&params.meeting_id)
             .map_err(|e| e.to_string())?;
-        if tracks_continuous(&chunks)
+        filtered = tracks_continuous(&chunks);
+        if filtered
             && !session::suppress_echo(&mut mic, mic_start, &system, system_start, || {
                 handle.is_cancelled()
             })
         {
             return Err("cancelled".into());
         }
+    }
+    if source.is_some() && !filtered {
+        return Err("Нужны две непрерывные дорожки с общими часами".into());
     }
     let mic_segments = shift(
         transcribe_track(&mut *transcriber, &mic, handle, 0.0)?,
@@ -158,6 +169,39 @@ pub fn run_rebuild(params: RebuildParams, handle: &JobHandle) -> Result<(), Stri
     let merged = merge_channels(mic_segments, system_segments);
     if merged.is_empty() {
         return Err("распознавание не дало ни одного сегмента".to_string());
+    }
+
+    if let (Some(version), Some(old)) = (params.editor_version, source) {
+        if old.is_empty() || handle.is_cancelled() {
+            return Err("cancelled".into());
+        }
+        let mut fresh = merged;
+        let people = store
+            .list_speakers(&params.meeting_id)
+            .map_err(|e| e.to_string())?;
+        for row in &mut fresh {
+            let id = Speaker::default_id(&params.meeting_id, row.channel);
+            if people.iter().any(|p| p.id == id) {
+                row.speaker_id = id;
+                row.speaker_source = domain::SpeakerSource::Channel;
+            }
+        }
+        let rows = postcall::revisions::preserve_manual(&old, fresh);
+        let doc = FinalTranscript {
+            meeting_id: params.meeting_id.clone(),
+            version: version.checked_add(1).ok_or("version")?,
+            body_markdown: render_segments(&rows, &people),
+            created_at_ms: crate::now_ms(),
+        };
+        if handle.is_cancelled() {
+            return Err("cancelled".into());
+        }
+        store
+            .append_editor_version(version, &old, &doc, &rows)
+            .map_err(|e| e.to_string())?;
+        handle.set_note(engine_note);
+        report(handle, 1.0);
+        return Ok(());
     }
 
     let (segments, polish) = polish_segments(

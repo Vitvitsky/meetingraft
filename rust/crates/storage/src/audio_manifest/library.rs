@@ -185,6 +185,10 @@ impl LibrarySnapshot {
         self.0.read_pcm_range(id, channel, start, end)
     }
 
+    pub fn unified_channels(&self, id: &str) -> Result<bool, AudioManifestError> {
+        Ok(self.0.channel_clock_unified(id)? == Some(true))
+    }
+
     pub fn audio_channels(&self, id: &str) -> Result<Vec<String>, AudioManifestError> {
         let mut stmt = self.0.conn.prepare(
             "SELECT DISTINCT channel FROM audio_manifest WHERE session_id = ?1 ORDER BY channel",

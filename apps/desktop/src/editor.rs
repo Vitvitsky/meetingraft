@@ -25,6 +25,8 @@ struct Row {
     text: String,
     original: Option<String>,
     audio: bool,
+    duplicate: bool,
+    manual: bool,
 }
 #[derive(Serialize)]
 struct Person {
@@ -40,6 +42,8 @@ pub(crate) struct Editor {
     rows: Vec<Row>,
     speakers: Vec<Person>,
     prepare: bool,
+    reprocess: bool,
+    body: String,
 }
 
 fn snapshot(root: &Path) -> Result<LibrarySnapshot, String> {
@@ -53,12 +57,14 @@ fn load(db: &LibrarySnapshot, id: &str, version: u32) -> Result<Editor, String> 
         .into_iter()
         .find(|m| m.id == id && m.ended_at_ms.is_some())
         .ok_or(READ)?;
-    let versions: Vec<_> = db
-        .transcripts(id)
-        .map_err(|_| READ)?
-        .into_iter()
-        .map(|t| t.version)
-        .collect();
+    let transcripts = db.transcripts(id).map_err(|_| READ)?;
+    let body = transcripts
+        .iter()
+        .find(|t| t.version == version)
+        .ok_or(STALE)?
+        .body_markdown
+        .clone();
+    let versions: Vec<_> = transcripts.into_iter().map(|t| t.version).collect();
     if !versions.contains(&version) {
         return Err(STALE.into());
     }
@@ -77,14 +83,21 @@ fn load(db: &LibrarySnapshot, id: &str, version: u32) -> Result<Editor, String> 
             order: s.sort_index,
         })
         .collect();
-    let rows: Vec<_> = db
-        .segments(id, version)
-        .map_err(|_| READ)?
+    let raw = db.segments(id, version).map_err(|_| READ)?;
+    let unified = db.unified_channels(id).map_err(|_| READ)?;
+    let flagged = if unified {
+        postcall::revisions::duplicate_candidates(&raw)
+    } else {
+        Default::default()
+    };
+    let rows: Vec<_> = raw
         .into_iter()
         .map(|s| {
             let channel = s.channel.code().to_owned();
             Row {
                 index: s.index,
+                duplicate: flagged.contains(&s.index),
+                manual: s.speaker_source == domain::SpeakerSource::Human,
                 start: s.start_ms,
                 end: s.end_ms,
                 audio: channels.contains(&channel)
@@ -101,6 +114,11 @@ fn load(db: &LibrarySnapshot, id: &str, version: u32) -> Result<Editor, String> 
         && versions.first() == Some(&version)
         && db.editable_version(id).map_err(|_| READ)?.is_none();
     let mut editor = Editor {
+        body,
+        reprocess: !rows.is_empty()
+            && versions.first() == Some(&version)
+            && unified
+            && channels.len() == 2,
         version,
         versions,
         rows,
@@ -126,6 +144,13 @@ pub(crate) fn lock(root: &Path) -> Result<File, String> {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub(crate) enum Change {
+    Delete,
+    Split {
+        at: u64,
+        left: String,
+        right: String,
+        speaker: String,
+    },
     Text {
         text: String,
     },
@@ -155,6 +180,74 @@ fn checked(value: &str, limit: usize) -> Result<String, String> {
     Ok(v.to_owned())
 }
 
+fn restructure(
+    root: &Path,
+    db: &LibrarySnapshot,
+    id: &str,
+    current: &Editor,
+    index: u32,
+    change: Change,
+) -> Result<Editor, String> {
+    let source = current.version;
+    if current.versions.first() != Some(&source) {
+        return Err(STALE.into());
+    }
+    let before = db.segments(id, source).map_err(|_| READ)?;
+    let mut rows = before.clone();
+    let pos = rows.iter().position(|r| r.index == index).ok_or(STALE)?;
+    let mut first = rows.remove(pos);
+    if let Change::Split {
+        at,
+        left,
+        right,
+        speaker,
+    } = change
+    {
+        if at <= first.start_ms
+            || at >= first.end_ms
+            || (!speaker.is_empty() && !current.speakers.iter().any(|p| p.id == speaker))
+        {
+            return Err("Проверьте границу разделения и спикера.".into());
+        }
+        // У обеих частей новые позиции. История правок целой реплики остаётся в исходной версии.
+        first.text_edited = false;
+        first.original_text.clear();
+        first.speaker_source = domain::SpeakerSource::Human;
+        let mut second = first.clone();
+        first.end_ms = at;
+        first.text = checked(&left, 20000)?;
+        second.start_ms = at;
+        second.text = checked(&right, 20000)?;
+        second.speaker_id = speaker;
+        if rows
+            .iter()
+            .any(|r| r.position() == first.position() || r.position() == second.position())
+        {
+            return Err("Уже есть реплика с такими границами.".into());
+        }
+        rows.extend([first, second]);
+    }
+    if rows.is_empty() {
+        return Err("Нельзя удалить последнюю реплику.".into());
+    }
+    postcall::revisions::order_rows(&mut rows);
+    let version = source.checked_add(1).ok_or(STALE)?;
+    let doc = domain::FinalTranscript {
+        meeting_id: id.into(),
+        version,
+        body_markdown: postcall::render_segments(&rows, &db.speakers(id).map_err(|_| READ)?),
+        created_at_ms: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| READ)?
+            .as_millis() as u64,
+    };
+    storage::AudioManifestStore::open(root)
+        .map_err(|_| READ)?
+        .append_editor_version(source, &before, &doc, &rows)
+        .map_err(|_| "Не удалось сохранить новую версию. Обновите редактор.")?;
+    load(&snapshot(root)?, id, version)
+}
+
 fn apply(
     root: &Path,
     id: &str,
@@ -174,6 +267,9 @@ fn apply(
         .iter()
         .find(|s| s.index == index)
         .ok_or(STALE)?;
+    if matches!(change, Change::Delete | Change::Split { .. }) {
+        return restructure(root, &db, id, &current, index, change);
+    }
     let core = MeetingCore::with_data_root(root.to_string_lossy().into_owned());
     let unique = |name: &str| -> Result<String, String> {
         let name = checked(name, 100)?;
@@ -188,6 +284,7 @@ fn apply(
         Ok(name)
     };
     let result = match change {
+        Change::Delete | Change::Split { .. } => unreachable!(),
         Change::Text { text } => {
             core.edit_segment_text(id.into(), version, index, checked(&text, 20000)?)
         }
@@ -402,9 +499,10 @@ pub(crate) fn preparing(app: &tauri::AppHandle) -> bool {
     false
 }
 
-fn prepare(root: &Path, id: String, version: u32) -> Result<Job, String> {
+fn prepare(root: &Path, id: String, version: u32, revision: Option<&str>) -> Result<Job, String> {
     let guard = lock(root)?;
-    if !load(&snapshot(root)?, &id, version)?.prepare {
+    let current = load(&snapshot(root)?, &id, version)?;
+    if !(current.prepare || (current.reprocess && revision == Some(&current.revision))) {
         return Err(STALE.into());
     }
     let settings = model_settings::Settings::load(root)?.unwrap_or_default();
@@ -424,7 +522,11 @@ fn prepare(root: &Path, id: String, version: u32) -> Result<Job, String> {
     let core = MeetingCore::with_data_root(root.to_string_lossy().into_owned());
     core.set_post_call_whisper_model(model.into());
     core.set_post_call_recognizer("whisper".into());
-    let job = core.start_final_rebuild_named(id.clone(), "Вы".into(), "Система".into());
+    let job = if current.reprocess {
+        core.start_editor_rebuild(id.clone(), version)
+    } else {
+        core.start_final_rebuild_named(id.clone(), "Вы".into(), "Система".into())
+    };
     Ok(Job {
         core,
         job,
@@ -439,13 +541,19 @@ pub(crate) fn editor_prepare(
     state: tauri::State<'_, Preparation>,
     id: String,
     version: u32,
+    revision: Option<String>,
 ) -> Result<(), String> {
     let mut current = state.0.lock().unwrap();
     if current.as_ref().is_some_and(Job::running) {
         return Err(BUSY.into());
     }
     *current = None;
-    *current = Some(prepare(&super::models::root(&app)?, id, version)?);
+    *current = Some(prepare(
+        &super::models::root(&app)?,
+        id,
+        version,
+        revision.as_deref(),
+    )?);
     Ok(())
 }
 
@@ -479,7 +587,7 @@ pub(crate) fn editor_progress(
 #[cfg(test)]
 pub(crate) fn check_preparation(root: &Path, id: &str) {
     let before = snapshot(root).unwrap().transcripts(id).unwrap();
-    let job = prepare(root, id.into(), before[0].version).unwrap();
+    let job = prepare(root, id.into(), before[0].version, None).unwrap();
     let start = std::time::Instant::now();
     while job.running() {
         assert!(start.elapsed().as_secs() < 120);
@@ -618,11 +726,159 @@ mod tests {
         )
         .is_err());
         drop(guard);
+        let latest = load(&snap(), "a", 2).unwrap();
+        let split = |at| {
+            apply(
+                &root,
+                "a",
+                2,
+                0,
+                &latest.revision,
+                Change::Split {
+                    at,
+                    left: "один".into(),
+                    right: "два".into(),
+                    speaker: renamed.speakers[0].id.clone(),
+                },
+            )
+        };
+        assert!(split(750).is_err());
+        let next = split(500).unwrap();
+        assert_eq!(next.version, 3);
+        assert!(split(510).is_err());
+        assert_eq!(next.rows[0].end, 500);
+        assert_eq!(next.rows[1].start, 500);
+        assert_eq!(next.rows[1].speaker, renamed.speakers[0].id);
+        assert!(next.rows.iter().all(|r| r.manual));
+        assert_eq!(audio(&snap(), "a", 3, 1).unwrap().len(), 8004);
+        let last = apply(&root, "a", 3, 0, &next.revision, Change::Delete).unwrap();
+        assert_eq!(last.version, 4);
+        assert_eq!(last.rows[0].index, 0);
+        assert_eq!(last.rows[0].text, "два");
+        assert!(apply(&root, "a", 4, 0, &last.revision, Change::Delete).is_err());
+        assert_eq!(load(&snap(), "a", 3).unwrap().rows.len(), 2);
+        assert_eq!(load(&snap(), "a", 2).unwrap().rows[0].text, "текст");
         let mut db = AudioManifestStore::open(&root).unwrap();
+        let before = db.list_final_segments("a", 4).unwrap();
+        let mut invalid = before.clone();
+        invalid[0].text_edited = true;
+        let doc = FinalTranscript {
+            meeting_id: "a".into(),
+            version: 5,
+            created_at_ms: 40,
+            body_markdown: "тест".into(),
+        };
+        assert!(db
+            .append_editor_version(4, &before, &doc, &invalid)
+            .is_err());
+        assert_eq!(db.next_final_version("a").unwrap(), 5);
+        assert!(db.list_final_segments("a", 5).unwrap().is_empty());
         db.delete_meeting_audio("a", 5000).unwrap();
         drop(db);
         assert!(!load(&snap(), "a", 1).unwrap().rows[0].audio);
         assert!(audio(&snap(), "a", 1, 0).is_err());
         std::fs::remove_dir_all(&root).unwrap();
     }
+}
+
+#[test]
+#[ignore = "Только отдельная копия библиотеки с разрешающим маркером"]
+fn replay_revision_copy() {
+    let dir = std::path::PathBuf::from(std::env::var_os("RAFT_REVISION_COPY").unwrap());
+    assert!(dir.join(".allow-editor-replay").is_file());
+    let db = snapshot(&dir).unwrap();
+    let id = db.meetings().unwrap()[0].id.clone();
+    let v = db.editable_version(&id).unwrap().unwrap();
+    let old = load(&db, &id, v).unwrap();
+    let before = db.segments(&id, v).unwrap();
+    assert!(old.reprocess);
+    let job = prepare(&dir, id.clone(), v, Some(&old.revision)).unwrap();
+    let started = std::time::Instant::now();
+    while job.running() {
+        assert!(started.elapsed().as_secs() < 1800);
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        println!("progress {}", job.progress().done);
+    }
+    assert_eq!(job.progress().state, "succeeded");
+    drop(job);
+    let after = snapshot(&dir).unwrap();
+    assert!(before == after.segments(&id, v).unwrap());
+    assert!(db.speakers(&id).unwrap() == after.speakers(&id).unwrap());
+    let new = load(&after, &id, v + 1).unwrap();
+    let protected: Vec<_> = old
+        .rows
+        .iter()
+        .filter(|r| r.manual || r.original.is_some())
+        .collect();
+    assert!(!protected.is_empty());
+    for r in &protected {
+        assert!(new.rows.iter().any(|n| n.start == r.start
+            && n.end == r.end
+            && n.channel == r.channel
+            && n.speaker == r.speaker
+            && n.text == r.text
+            && n.original == r.original
+            && n.manual == r.manual));
+    }
+    for e in [&old, &new] {
+        println!(
+            "v{} rows {} manual {} edits {} candidates {}",
+            e.version,
+            e.rows.len(),
+            e.rows.iter().filter(|r| r.manual).count(),
+            e.rows.iter().filter(|r| r.original.is_some()).count(),
+            e.rows.iter().filter(|r| r.duplicate).count()
+        );
+    }
+
+    let r = new
+        .rows
+        .iter()
+        .find(|r| {
+            !r.manual && r.original.is_none() && r.end > r.start + 1 && r.text.trim().contains(' ')
+        })
+        .unwrap();
+    let (left, right) = r.text.trim().split_once(' ').unwrap();
+    let split = apply(
+        &dir,
+        &id,
+        new.version,
+        r.index,
+        &new.revision,
+        Change::Split {
+            at: r.start + (r.end - r.start) / 2,
+            left: left.into(),
+            right: right.into(),
+            speaker: r.speaker.clone(),
+        },
+    )
+    .unwrap();
+    assert_eq!(split.rows.len(), new.rows.len() + 1);
+    let half = split
+        .rows
+        .iter()
+        .find(|n| n.start == r.start && n.channel == r.channel && n.end < r.end && n.manual)
+        .unwrap();
+    let deleted = apply(
+        &dir,
+        &id,
+        split.version,
+        half.index,
+        &split.revision,
+        Change::Delete,
+    )
+    .unwrap();
+    assert_eq!(deleted.rows.len(), new.rows.len());
+    for e in [&split, &deleted] {
+        for r in &protected {
+            assert!(e.rows.iter().any(|n| n.start == r.start
+                && n.end == r.end
+                && n.channel == r.channel
+                && n.speaker == r.speaker
+                && n.text == r.text
+                && n.original == r.original
+                && n.manual == r.manual));
+        }
+    }
+    assert!(before == snapshot(&dir).unwrap().segments(&id, v).unwrap());
 }
