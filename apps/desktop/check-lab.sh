@@ -10,6 +10,9 @@ mkdir "$work/models"
 for name in ggml-base.bin ggml-small.bin ggml-large-v3-turbo.bin gigaam; do
   if [[ -e "$models/$name" ]]; then ln -s "$models/$name" "$work/models/$name"; fi
 done
+if [[ -d "$models/../lab-engines" ]]; then
+  cp -cR "$models/../lab-engines" "$work/lab-engines"
+fi
 say -v Milena -r 165 -o "$work/speech.aiff" 'Сегодня мы проверяем работу приложения. Обсудим план проекта и сроки запуска.'
 ffmpeg -v error -i "$work/speech.aiff" -ar 16000 -ac 1 -f s16le "$work/speech.raw"
 MEETINGRAFT_LAB_FIXTURE="$work" cargo test --locked "$@" lab_fixture -- --ignored --nocapture

@@ -288,6 +288,7 @@ mod tests {
             language: "ru".into(),
             models: vec!["base".into(), "small".into()],
             elapsed: vec![1, 2],
+            timings: vec![],
             preview: true,
             rows: vec![
                 Row {

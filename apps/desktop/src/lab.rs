@@ -1,3 +1,4 @@
+mod external;
 pub(crate) mod reference;
 use domain::{AudioChannel, LanguagePolicy, SpeechLanguage};
 use meetingraft_bench::segmentation::{from_speech_padded, samples, Piece};
@@ -53,6 +54,13 @@ struct Row {
     choice: Option<usize>,
 }
 
+#[derive(Serialize, Deserialize, Default)]
+struct Timing {
+    load_ms: u64,
+    clip_us: Vec<u64>,
+    first_ms: Vec<Option<u64>>,
+}
+
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Run {
     #[serde(default)]
@@ -63,6 +71,8 @@ pub(crate) struct Run {
     language: String,
     models: Vec<String>,
     elapsed: Vec<u64>,
+    #[serde(default)]
+    timings: Vec<Timing>,
     preview: bool,
     rows: Vec<Row>,
 }
@@ -93,6 +103,7 @@ fn models(root: &Path) -> Vec<String> {
     if let Ok(extra) = reference::dataset::training::trained(root) {
         ids.extend(extra);
     }
+    ids.extend(external::available(root));
     ids
 }
 
@@ -129,6 +140,11 @@ fn read(root: &Path, id: &str, run: &str) -> Result<Run, String> {
         || data.rows.is_empty()
         || data.models.len() < 2
         || data.elapsed.len() != data.models.len()
+        || (!data.timings.is_empty()
+            && (data.timings.len() != data.models.len()
+                || data.timings.iter().any(|t| {
+                    t.clip_us.len() != data.rows.len() || t.first_ms.len() != data.rows.len()
+                })))
         || data.rows.iter().any(|r| {
             r.texts.len() != data.models.len()
                 || r.choice.is_some_and(|i| i >= r.texts.len())
@@ -327,7 +343,11 @@ impl Lab {
         let available = models(root);
         if ids.len() < 2
             || ids.iter().enumerate().any(|(i, m)| {
-                !available.contains(m) || ids[..i].contains(m) || m == "gigaam" && language != "ru"
+                !available.contains(m)
+                    || ids[..i].contains(m)
+                    || m == "gigaam" && language != "ru"
+                    || external::MODELS.contains(&m.as_str())
+                        && !matches!(language.as_str(), "ru" | "en")
             })
         {
             return Err(
@@ -359,32 +379,54 @@ impl Lab {
             })
             .collect();
         let mut elapsed = vec![];
+        let mut timings = vec![];
         self.0.lock().unwrap().total = clips.len() * ids.len();
         for model in &ids {
             self.check()?;
             self.0.lock().unwrap().model = model.clone();
             let start = Instant::now();
-            let mut decoder = engine(root, model, policy)?;
+            enum Decoder {
+                Native(Box<dyn BatchTranscriber>),
+                Process(external::Worker),
+            }
+            let mut decoder = if external::MODELS.contains(&model.as_str()) {
+                Decoder::Process(external::Worker::open(root, model, &language, self)?)
+            } else {
+                Decoder::Native(engine(root, model, policy)?)
+            };
+            let mut timing = Timing {
+                load_ms: start.elapsed().as_millis() as u64,
+                ..Default::default()
+            };
             for (clip, row) in clips.iter().zip(&mut rows) {
                 self.check()?;
-                let segments = decoder
-                    .transcribe_all(&clip.pcm, RATE, &mut |_| self.check().is_ok())
-                    .map_err(|_| {
-                        if self.check().is_err() {
-                            CANCEL.to_string()
-                        } else {
-                            format!("Сбой распознавания модели {model}.")
-                        }
-                    })?;
-                row.texts.push(
-                    segments
-                        .into_iter()
-                        .map(|s| s.text)
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                );
+                let began = Instant::now();
+                let (text, first) = match &mut decoder {
+                    Decoder::Process(worker) => worker.transcribe(self, &clip.pcm)?,
+                    Decoder::Native(local) => {
+                        let segments = local
+                            .transcribe_all(&clip.pcm, RATE, &mut |_| self.check().is_ok())
+                            .map_err(|_| {
+                                self.check().err().unwrap_or_else(|| {
+                                    format!("Сбой распознавания модели {model}.")
+                                })
+                            })?;
+                        (
+                            segments
+                                .into_iter()
+                                .map(|s| s.text)
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                            None,
+                        )
+                    }
+                };
+                timing.clip_us.push(began.elapsed().as_micros() as u64);
+                timing.first_ms.push(first);
+                row.texts.push(text);
                 self.0.lock().unwrap().done += 1;
             }
+            timings.push(timing);
             elapsed.push(start.elapsed().as_millis() as u64);
         }
         self.check()?;
@@ -401,6 +443,7 @@ impl Lab {
             rows,
             models: ids,
             elapsed,
+            timings,
         };
         write(root, &run)?;
         Ok(run.id)
@@ -594,6 +637,7 @@ mod tests {
             created: 5,
             models: vec!["base".into(), "small".into()],
             elapsed: vec![10, 11],
+            timings: vec![],
             language: "ru".into(),
             preview: false,
             rows: vec![Row {
@@ -605,6 +649,16 @@ mod tests {
             }],
         };
         write(root, &run).unwrap();
+        let path = root
+            .join("sessions/a/lab-v1")
+            .join(format!("{}.json", run.id));
+        let mut json = serde_json::to_value(&run).unwrap();
+        json["timings"] = serde_json::json!([{"load_ms":5,"clip_us":[],"first_ms":[]}]);
+        fs::write(&path, json.to_string()).unwrap();
+        assert!(read(root, "a", &run.id).is_err());
+        json.as_object_mut().unwrap().remove("timings");
+        fs::write(&path, json.to_string()).unwrap();
+        assert!(read(root, "a", &run.id).unwrap().timings.is_empty());
         let set = |choice| choose(root, "a", &run.id, 0, choice);
         assert!(set(Some(3)).is_err());
         assert!(read(root, "../a", &run.id).is_err());
@@ -667,6 +721,25 @@ mod tests {
                     "нет распознавания {} {}",
                     channel,
                     ids[i]
+                );
+            }
+        }
+        assert_eq!(ids.len(), run.timings.len());
+        for (model, timing) in ids.iter().zip(&run.timings) {
+            assert!(timing.clip_us.iter().all(|&us| us > 0));
+            println!(
+                "{model} load {} ms, clips {:?} us, first {:?} ms",
+                timing.load_ms, timing.clip_us, timing.first_ms
+            );
+            if model.ends_with("-live") {
+                assert!(timing.first_ms.iter().any(Option::is_some));
+            }
+            if external::MODELS.contains(&model.as_str()) {
+                let worker = external::Worker::open(&root, model, "ru", &lab).unwrap();
+                assert_eq!(
+                    worker.transcribe(&lab, &vec![0; 80000]).unwrap(),
+                    (String::new(), None),
+                    "{model}"
                 );
             }
         }
