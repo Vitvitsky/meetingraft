@@ -361,6 +361,8 @@ test("Редактор · версия, фрагмент, текст, спике
     let text = "Обсудим релиз эл эл эм и сроки запуска.";
     const original = text;
     const data = () => ({
+      reprocess: ready,
+      body: original,
       version: ready ? 2 : 1,
       versions: ready ? [2, 1] : [1],
       revision: "v",
@@ -383,6 +385,7 @@ test("Редактор · версия, фрагмент, текст, спике
             },
             {
               index: 5,
+              duplicate: true,
               start: 5600,
               end: 10400,
               channel: "mic",
@@ -443,6 +446,8 @@ test("Редактор · версия, фрагмент, текст, спике
               case "recording_status":
                 return null;
               case "editor_load":
+                if (args.version === 1)
+                  return { ...data(), version: 1, rows: [] };
                 return data();
               case "editor_prepare":
                 running = true;
@@ -460,6 +465,19 @@ test("Редактор · версия, фрагмент, текст, спике
                 return buf;
               }
               case "editor_save":
+                if (["split", "delete"].includes(args.change.kind)) {
+                  sessionStorage.setItem(
+                    args.change.kind,
+                    JSON.stringify(args.change),
+                  );
+                  const next = data();
+                  return {
+                    ...next,
+                    version: 3,
+                    versions: [3, 2, 1],
+                    rows: next.rows.filter((r) => r.index !== args.index),
+                  };
+                }
                 if (args.version !== 2 || args.index !== 4)
                   throw "Неверная версия";
                 if (args.change.kind === "text") text = args.change.text;
@@ -523,12 +541,35 @@ test("Редактор · версия, фрагмент, текст, спике
     "nowrap",
   );
   await page.screenshot({ path: info.outputPath("editor.png") });
+  await page.getByText("Дубли · 1").click();
+  await expect(page.locator(".tr-row")).toHaveCount(1);
+  await expect(page.getByText("Возможный дубль")).toBeVisible();
+  await page.getByLabel("Удалить реплику").click();
+  await page.getByText("Удалить", { exact: true }).click();
+  await expect(page.getByLabel("Версия расшифровки")).toHaveValue("3");
+  await page.getByText("Сравнить версии").click();
+  await expect(page.locator(".tr-compare [data-changed=true]")).toHaveCount(1);
+  await page.getByLabel("С чем сравнить").selectOption("1");
+  await expect(page.locator(".tr-compare")).toContainText("эл эл эм");
+  await page.getByText("К репликам").click();
+  await page.getByLabel("Версия расшифровки").selectOption("2");
+  await page.getByText("Убрать эхо").click();
+  await page.getByText("Создать версию").click();
+  await expect(page.getByLabel("Разделить реплику").first()).toBeEnabled();
   await page.setViewportSize({ width: 740, height: 540 });
   await page.getByRole("button", { name: "Тёмная" }).click();
   await page.getByLabel("Исправить текст").first().click();
   await page.getByText("Вернуть исходный текст").click();
   await page.getByText("Сохранить", { exact: true }).click();
   await expect(page.getByText("Исправлено")).toHaveCount(0);
+  await page.getByLabel("Разделить реплику").first().click();
+  await page.getByLabel("Граница от начала").fill("1.2");
+  await page.getByLabel("Второй спикер").selectOption("a");
+  await page.getByText("Разделить", { exact: true }).click();
+  await expect(page.getByLabel("Версия расшифровки")).toHaveValue("3");
+  expect(
+    await page.evaluate(() => JSON.parse(sessionStorage.getItem("split")!)),
+  ).toMatchObject({ at: 2200, speaker: "a" });
   await page.getByLabel("Поиск по репликам").fill("тестирования");
   await expect(page.locator(".tr-row")).toHaveCount(1);
   expect(

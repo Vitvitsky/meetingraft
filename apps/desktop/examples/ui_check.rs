@@ -179,11 +179,31 @@ fn check(window: &WebviewWindow) -> Result<(), String> {
         }
         println!("Назначения загружены. Доступно вариантов Whisper: {}", evaluate(window, "document.querySelectorAll('.models select[aria-label=\"Живые субтитры\"] option:enabled').length-1")?);
     }
+    // После возврата из редактора библиотека ещё может обновлять список.
+    for _ in 0..50 {
+        if evaluate(
+            window,
+            "!!document.querySelector('.library nav button:last-child:enabled')",
+        )? == "true"
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
     evaluate(
         window,
-        "document.querySelector('.library nav button:last-child').click();true",
+        "document.querySelector('.library nav button:last-child:enabled').click();true",
     )?;
-    thread::sleep(Duration::from_millis(300));
+    let demo = "!!document.querySelector('nav button[aria-current=page]')";
+    for _ in 0..50 {
+        if evaluate(window, demo)? == "true" {
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    if evaluate(window, demo)? != "true" {
+        return Err("Демо UI Kit не открылось".into());
+    }
     let initial = evaluate(window, "document.querySelector('.mr')?.dataset.theme")?;
     let restore = match initial.as_str() {
         "\"system\"" => 0,

@@ -13,6 +13,7 @@ mod llm_http;
 mod merge;
 mod polish;
 mod prompts;
+pub mod revisions;
 mod speakers;
 mod templates;
 mod term_from_edit;

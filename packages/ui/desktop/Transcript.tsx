@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
+  Scissors,
+  Trash2,
   BookPlus,
   ChevronDown,
   Pencil,
@@ -24,6 +26,8 @@ type Row = {
   text: string;
   original: string | null;
   audio: boolean;
+  manual: boolean;
+  duplicate: boolean;
 };
 type Data = {
   rows: Row[];
@@ -32,10 +36,14 @@ type Data = {
   versions: number[];
   revision: string;
   prepare: boolean;
+  reprocess: boolean;
+  body: string;
 };
 type Progress = { state: string; done: number; total: number };
-type Action = "text" | "speaker" | "term";
+type Action = "delete" | "split" | "text" | "speaker" | "term";
 type Change =
+  | { kind: "delete" }
+  | { kind: "split"; at: number; left: string; right: string; speaker: string }
   | { kind: "text"; text: string }
   | { kind: "assign"; speaker: string }
   | { kind: "create" | "rename"; name: string }
@@ -84,22 +92,47 @@ function RowForm({
   const [global, share] = useState(false);
   const [replacement, replace] = useState(false);
   const person = data.speakers.find((p) => p.id === row.speaker);
+  const words = row.text.trim().split(/\s+/);
+  const mid = Math.ceil(words.length / 2);
+  const [left, setLeft] = useState(words.slice(0, mid).join(" "));
+  const [right, setRight] = useState(words.slice(mid).join(" "));
+  const duration = row.end - row.start;
+  const [seconds, setSeconds] = useState(
+    String(Math.floor(duration / 2) / 1000),
+  );
+  const offset = Math.round(Number(seconds) * 1000);
   const change: Change =
-    action === "text"
-      ? { kind: "text", text }
-      : action === "term"
-        ? { kind: "term", surface, canonical, global, language, replacement }
-        : speaker === ":create"
-          ? { kind: "create", name }
-          : speaker === ":rename"
-            ? { kind: "rename", name }
-            : { kind: "assign", speaker };
+    action === "delete"
+      ? { kind: "delete" }
+      : action === "split"
+        ? { kind: "split", left, right, speaker, at: row.start + offset }
+        : action === "text"
+          ? { kind: "text", text }
+          : action === "term"
+            ? {
+                kind: "term",
+                surface,
+                canonical,
+                global,
+                language,
+                replacement,
+              }
+            : speaker === ":create"
+              ? { kind: "create", name }
+              : speaker === ":rename"
+                ? { kind: "rename", name }
+                : { kind: "assign", speaker };
   const disabled =
-    action === "text"
-      ? !text.trim() || text === row.text
-      : action === "term"
-        ? !surface.trim() || !canonical.trim()
-        : speaker === row.speaker || (speaker.startsWith(":") && !name.trim());
+    action === "delete"
+      ? false
+      : action === "split"
+        ? !left.trim() || !right.trim() || !(offset > 0 && offset < duration)
+        : action === "text"
+          ? !text.trim() || text === row.text
+          : action === "term"
+            ? !surface.trim() || !canonical.trim()
+            : speaker === row.speaker ||
+              (speaker.startsWith(":") && !name.trim());
   return (
     <form
       className="tr-form"
@@ -112,7 +145,65 @@ function RowForm({
       }}
     >
       <fieldset disabled={busy}>
-        {action === "text" ? (
+        {action === "delete" ? (
+          <div>
+            Удалить реплику из расшифровки? Аудио и версия {data.version}{" "}
+            сохранятся. После повторного распознавания реплика может вернуться.
+          </div>
+        ) : action === "split" ? (
+          <>
+            <div className="tr-grid">
+              <label>
+                Первая часть · {person?.name || "тот же спикер"}
+                <textarea
+                  autoFocus
+                  rows={3}
+                  value={left}
+                  maxLength={20000}
+                  onChange={(e) => setLeft(e.target.value)}
+                />
+              </label>
+              <label>
+                Вторая часть
+                <textarea
+                  rows={3}
+                  value={right}
+                  maxLength={20000}
+                  onChange={(e) => setRight(e.target.value)}
+                />
+              </label>
+              <label>
+                Граница от начала, с
+                <input
+                  type="number"
+                  step="0.001"
+                  min="0.001"
+                  max={(duration - 1) / 1000}
+                  value={seconds}
+                  onChange={(e) => setSeconds(e.target.value)}
+                />
+              </label>
+              <label>
+                Второй спикер
+                <select
+                  value={speaker}
+                  onChange={(e) => choose(e.target.value)}
+                >
+                  <option value="">Не назначен</option>
+                  {data.speakers.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <small>
+              Длина реплики — {duration / 1000} с. Проверьте текст и границу
+              перед сохранением новой версии.
+            </small>
+          </>
+        ) : action === "text" ? (
           <>
             <label>
               Текст реплики
@@ -242,11 +333,131 @@ function RowForm({
         <div className="tr-buttons">
           <Button onClick={cancel}>Отмена</Button>
           <Button type="submit" variant="primary" disabled={disabled}>
-            {action === "term" ? "Добавить термин" : "Сохранить"}
+            {action === "delete"
+              ? "Удалить"
+              : action === "split"
+                ? "Разделить"
+                : action === "term"
+                  ? "Добавить термин"
+                  : "Сохранить"}
           </Button>
         </div>
       </fieldset>
     </form>
+  );
+}
+
+function Compare({ id, data }: { id: string; data: Data }) {
+  const options = data.versions.filter((v) => v !== data.version);
+  const [version, select] = useState(options[0]);
+  const [other, show] = useState<Data>();
+  const [error, fail] = useState("");
+  const [only, toggle] = useState(true);
+  useEffect(() => {
+    let active = true;
+    show(undefined);
+    fail("");
+    invoke<Data>("editor_load", { id, version })
+      .then((value) => {
+        if (active) show(value);
+      })
+      .catch((e) => {
+        if (active) fail(String(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, version]);
+  const pairs = new Map<string, { start: number; before?: Row; after?: Row }>();
+  function add(row: Row, side: "before" | "after") {
+    const key = [row.channel, row.start, row.end].join("/");
+    pairs.set(key, { ...pairs.get(key), start: row.start, [side]: row });
+  }
+  const timed = !!other?.rows.length && !!data.rows.length;
+  if (timed) {
+    other?.rows.forEach((r) => add(r, "before"));
+    data.rows.forEach((r) => add(r, "after"));
+  }
+  const rows = Array.from(pairs.entries()).sort(
+    (a, b) => a[1].start - b[1].start,
+  );
+  function cell(r: Row | undefined, d: Data) {
+    return r ? (
+      <div>
+        <small>
+          {stamp(r.start)} – {stamp(r.end)} ·{" "}
+          {d.speakers.find((p) => p.id === r.speaker)?.name ||
+            (r.channel === "mic" ? "Микрофон" : "Система")}
+        </small>
+        <p>{r.text}</p>
+      </div>
+    ) : (
+      <div aria-label="Нет реплики">—</div>
+    );
+  }
+  return (
+    <>
+      <div className="tr-bar">
+        <select
+          aria-label="С чем сравнить"
+          value={version}
+          onChange={(e) => select(Number(e.target.value))}
+        >
+          {options.map((v) => (
+            <option key={v} value={v}>
+              Версия {v}
+            </option>
+          ))}
+        </select>
+        <span>→ Версия {data.version}</span>
+        {timed && (
+          <label className="tr-check">
+            <input
+              type="checkbox"
+              checked={only}
+              onChange={(e) => toggle(e.target.checked)}
+            />{" "}
+            Только различия
+          </label>
+        )}
+      </div>
+      <div className="tr-list tr-compare">
+        {error ? (
+          <Feedback error message={error} />
+        ) : !other ? (
+          <Feedback message="Загрузка версии…" />
+        ) : !timed ? (
+          <div className="tr-grid">
+            <p>{other.body}</p>
+            <p>{data.body}</p>
+          </div>
+        ) : (
+          <>
+            <small>
+              Сравнение по каналу и точным границам. При сдвиге времени реплики
+              показаны отдельно.
+            </small>
+            {rows.every(
+              ([, r]) =>
+                r.before?.text === r.after?.text &&
+                r.before?.speaker === r.after?.speaker,
+            ) &&
+              only && <Feedback message="Различий нет" />}
+            {rows.map(([key, { before, after }]) => {
+              const changed =
+                before?.text !== after?.text ||
+                before?.speaker !== after?.speaker;
+              return changed || !only ? (
+                <div key={key} className="tr-grid" data-changed={changed}>
+                  {cell(before, other)}
+                  {cell(after, data)}
+                </div>
+              ) : null;
+            })}
+          </>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -266,6 +477,9 @@ export function Transcript({
   const [data, set] = useState<Data>();
   const [error, fail] = useState("");
   const [notice, notify] = useState("");
+  const [duplicates, flag] = useState(false);
+  const [compare, toggle] = useState(false);
+  const [confirm, ask] = useState(false);
   const [query, search] = useState("");
   const [filter, filterBy] = useState("");
   const [form, edit] = useState<{
@@ -322,6 +536,9 @@ export function Transcript({
   }, [id, version, poll]);
   function changeVersion(next: number) {
     player.stop();
+    flag(false);
+    toggle(false);
+    ask(false);
     search("");
     filterBy("");
     notify("");
@@ -336,7 +553,16 @@ export function Transcript({
     fail("");
     notify("");
     try {
-      await invoke("editor_prepare", { id, version: data.version });
+      player.stop();
+      await invoke("editor_prepare", {
+        id,
+        version: data.version,
+        revision: data.revision,
+      });
+      ask(false);
+      flag(false);
+      filterBy("");
+      search("");
       track({ state: "queued", done: 0, total: 0 });
       tick((v) => v + 1);
     } catch (e) {
@@ -357,6 +583,12 @@ export function Transcript({
         revision: data.revision,
         change,
       });
+      if (next.version !== data.version) {
+        player.stop();
+        flag(false);
+        filterBy("");
+        search("");
+      }
       set(next);
       edit(undefined);
       requestAnimationFrame(() =>
@@ -378,6 +610,7 @@ export function Transcript({
   function open(row: Row, action: Action) {
     fail("");
     notify("");
+    player.stop();
     edit({
       index: row.index,
       action,
@@ -390,10 +623,13 @@ export function Transcript({
         ?.scrollIntoView({ block: "nearest" }),
     );
   }
-  const locked = !!form || busy || !!progress;
+  const count = data?.rows.filter((r) => r.duplicate).length || 0;
+  const latest = data?.versions[0] === data?.version;
+  const locked = confirm || !!form || busy || !!progress;
   const filtered =
     data?.rows.filter(
       (row) =>
+        (!duplicates || row.duplicate) &&
         (!filter || row.speaker === filter) &&
         row.text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
     ) ?? [];
@@ -408,6 +644,19 @@ export function Transcript({
           <small>Расшифровка</small>
           <h1 title={title}>{title}</h1>
         </div>
+        {data && data.versions.length > 1 && (
+          <Button
+            disabled={locked}
+            aria-pressed={compare}
+            onClick={() => {
+              player.stop();
+              toggle(!compare);
+              notify("");
+            }}
+          >
+            {compare ? "К репликам" : "Сравнить версии"}
+          </Button>
+        )}
         {data && (
           <select
             disabled={locked}
@@ -449,6 +698,8 @@ export function Transcript({
         </div>
       ) : !data ? (
         !error && <Feedback message="Загрузка расшифровки…" />
+      ) : compare ? (
+        <Compare key={data.version} id={id} data={data} />
       ) : !data.rows.length ? (
         <div className="tr-empty">
           <AudioLines />
@@ -476,55 +727,100 @@ export function Transcript({
         </div>
       ) : (
         <>
-          <div className="tr-bar">
-            <SearchField
-              label="Поиск по репликам"
-              disabled={locked}
-              value={query}
-              onChange={(e) => {
-                search(e.target.value);
-                player.stop();
-              }}
-            />
-            <select
-              aria-label="Фильтр спикеров"
-              disabled={locked}
-              value={filter}
-              onChange={(e) => {
-                filterBy(e.target.value);
-                player.stop();
-              }}
-            >
-              <option value="">Все спикеры</option>
-              {data.speakers.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-            {hasAudio && (
-              <>
-                <select
-                  aria-label="Скорость воспроизведения"
-                  value={player.speed}
-                  onChange={(e) => player.setSpeed(Number(e.target.value))}
-                >
-                  {[0.75, 1, 1.25, 1.5, 2].map((n) => (
-                    <option key={n} value={n}>
-                      {n}×
-                    </option>
-                  ))}
-                </select>
-                <Button
-                  aria-label="Повторять реплику"
-                  aria-pressed={player.loop}
-                  onClick={player.toggle}
-                >
-                  <Repeat />
+          {confirm ? (
+            <div className="tr-confirm">
+              <strong>Повторная обработка с подавлением эха</strong>
+              <p>
+                Локальный Whisper заново распознает обе дорожки. Ручные правки и
+                назначения спикеров сохранятся. Удалённые фразы могут вернуться
+                из аудио. Версия {data.version} останется доступна.
+              </p>
+              <div className="tr-buttons">
+                <Button disabled={busy} onClick={() => ask(false)}>
+                  Отмена
                 </Button>
-              </>
-            )}
-          </div>
+                <Button disabled={busy} variant="primary" onClick={prepare}>
+                  Создать версию
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="tr-bar">
+              {data.reprocess && (
+                <Button
+                  disabled={locked}
+                  onClick={() => {
+                    player.stop();
+                    ask(true);
+                    notify("");
+                    fail("");
+                  }}
+                >
+                  <AudioLines />
+                  Убрать эхо
+                </Button>
+              )}
+              {(count > 0 || duplicates) && (
+                <Button
+                  aria-pressed={duplicates}
+                  disabled={locked}
+                  onClick={() => {
+                    player.stop();
+                    flag(!duplicates);
+                  }}
+                >
+                  Дубли · {count}
+                </Button>
+              )}
+              <SearchField
+                label="Поиск по репликам"
+                disabled={locked}
+                value={query}
+                onChange={(e) => {
+                  search(e.target.value);
+                  player.stop();
+                }}
+              />
+              <select
+                aria-label="Фильтр спикеров"
+                disabled={locked}
+                value={filter}
+                onChange={(e) => {
+                  filterBy(e.target.value);
+                  player.stop();
+                }}
+              >
+                <option value="">Все спикеры</option>
+                {data.speakers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              {hasAudio && (
+                <>
+                  <select
+                    aria-label="Скорость воспроизведения"
+                    value={player.speed}
+                    onChange={(e) => player.setSpeed(Number(e.target.value))}
+                  >
+                    {[0.75, 1, 1.25, 1.5, 2].map((n) => (
+                      <option key={n} value={n}>
+                        {n}×
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    aria-label="Повторять реплику"
+                    aria-pressed={player.loop}
+                    onClick={player.toggle}
+                  >
+                    <Repeat />
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
           {player.error && <Feedback error message={player.error} />}
           <div ref={list} className="tr-list">
             {!filtered.length && <Feedback message="Реплики не найдены" />}
@@ -537,6 +833,7 @@ export function Transcript({
               return (
                 <section
                   className="tr-row"
+                  data-duplicate={row.duplicate}
                   data-index={row.index}
                   key={row.index}
                   data-active={active || playing}
@@ -560,6 +857,8 @@ export function Transcript({
                       {stamp(row.start)} – {stamp(row.end)}
                     </time>
                     {row.original !== null && <small>Исправлено</small>}
+                    {row.manual && <small>Вручную</small>}
+                    {row.duplicate && <mark>Возможный дубль</mark>}
                     <span className="grow" />
                     {row.audio && (
                       <Button
@@ -600,6 +899,26 @@ export function Transcript({
                     >
                       <BookPlus />
                     </Button>
+                    {latest && (
+                      <>
+                        <Button
+                          disabled={locked || row.end - row.start < 2}
+                          title="Разделить реплику"
+                          aria-label="Разделить реплику"
+                          onClick={() => open(row, "split")}
+                        >
+                          <Scissors />
+                        </Button>
+                        <Button
+                          disabled={locked || data.rows.length === 1}
+                          title="Удалить реплику"
+                          aria-label="Удалить реплику"
+                          onClick={() => open(row, "delete")}
+                        >
+                          <Trash2 />
+                        </Button>
+                      </>
+                    )}
                   </div>
                   <p>{row.text}</p>
                   {active && form && (
