@@ -13,6 +13,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { Avatar, Button, Feedback, SearchField } from "../src";
+import { BatchOptions, type Snapshot } from "./Models";
 import { invoke } from "./bridge";
 import { useSegmentPlayer } from "./segmentPlayer";
 import "./transcript.css";
@@ -39,7 +40,7 @@ type Data = {
   reprocess: boolean;
   body: string;
 };
-type Progress = { state: string; done: number; total: number };
+type Progress = { error?: string; state: string; done: number; total: number };
 type Action = "delete" | "split" | "text" | "speaker" | "term";
 type Change =
   | { kind: "delete" }
@@ -480,6 +481,48 @@ export function Transcript({
   const [duplicates, flag] = useState(false);
   const [compare, toggle] = useState(false);
   const [confirm, ask] = useState(false);
+  const [catalog, store] = useState<Snapshot>();
+  const [model, choose] = useState("");
+  const [catalogError, catalogFail] = useState("");
+  useEffect(() => {
+    let alive = true;
+    invoke<Snapshot>("model_settings_load")
+      .then((s) => {
+        if (alive) {
+          store(s);
+          choose(s.settings.batch);
+        }
+      })
+      .catch((e) => {
+        if (alive) catalogFail(String(e));
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const renderPicker = () =>
+    catalog ? (
+      <label className="tr-engine">
+        Модель для этой версии
+        <select
+          disabled={busy}
+          value={model}
+          onChange={(e) => choose(e.target.value)}
+        >
+          <BatchOptions snapshot={catalog} value={model} />
+        </select>
+      </label>
+    ) : catalogError ? (
+      <Feedback error message={catalogError} />
+    ) : null;
+  const unavailable =
+    !catalog ||
+    !(
+      catalog.inventory.whisper.includes(model) ||
+      catalog.external?.includes(model) ||
+      (["auto", "whisper"].includes(model) && catalog.inventory.automatic)
+    );
+
   const [query, search] = useState("");
   const [filter, filterBy] = useState("");
   const [form, edit] = useState<{
@@ -510,7 +553,8 @@ export function Transcript({
         track(undefined);
         if (p?.state === "failed")
           fail(
-            "Не удалось подготовить версию. Проверьте аудио и модель Whisper.",
+            p.error ||
+              "Не удалось подготовить версию. Проверьте аудио и модель.",
           );
         if (p?.state === "cancelled") notify("Подготовка отменена");
         const result = await invoke<Data>("editor_load", {
@@ -555,6 +599,7 @@ export function Transcript({
     try {
       player.stop();
       await invoke("editor_prepare", {
+        model,
         id,
         version: data.version,
         revision: data.revision,
@@ -707,11 +752,16 @@ export function Transcript({
           {data.prepare ? (
             <>
               <p>
-                Локальный Whisper распознает обе дорожки по отдельности.
-                Появится новая версия с репликами и спикерами по каналам.
-                Исходный текст сохранится.
+                Локальная модель распознает обе дорожки по отдельности. Появится
+                новая версия с репликами и спикерами по каналам. Исходный текст
+                сохранится.
               </p>
-              <Button variant="primary" disabled={busy} onClick={prepare}>
+              {renderPicker()}
+              <Button
+                variant="primary"
+                disabled={busy || unavailable}
+                onClick={prepare}
+              >
                 Подготовить редактор
               </Button>
             </>
@@ -731,21 +781,55 @@ export function Transcript({
             <div className="tr-confirm">
               <strong>Повторная обработка с подавлением эха</strong>
               <p>
-                Локальный Whisper заново распознает обе дорожки. Ручные правки и
+                Локальная модель заново распознает обе дорожки. Ручные правки и
                 назначения спикеров сохранятся. Удалённые фразы могут вернуться
                 из аудио. Версия {data.version} останется доступна.
               </p>
+              {renderPicker()}
               <div className="tr-buttons">
                 <Button disabled={busy} onClick={() => ask(false)}>
                   Отмена
                 </Button>
-                <Button disabled={busy} variant="primary" onClick={prepare}>
+                <Button
+                  disabled={busy || unavailable}
+                  variant="primary"
+                  onClick={prepare}
+                >
                   Создать версию
                 </Button>
               </div>
             </div>
           ) : (
             <div className="tr-bar">
+              {latest && (
+                <Button
+                  disabled={locked}
+                  onClick={async () => {
+                    wait(true);
+                    fail("");
+                    notify("");
+                    player.stop();
+                    try {
+                      const next = await invoke<Data>("editor_glossary", {
+                        id,
+                        version: data.version,
+                        revision: data.revision,
+                      });
+                      set(next);
+                      flag(false);
+                      filterBy("");
+                      search("");
+                      notify("Замены применены. Исходная версия сохранена.");
+                    } catch (e) {
+                      fail(String(e));
+                    } finally {
+                      wait(false);
+                    }
+                  }}
+                >
+                  Применить глоссарий
+                </Button>
+              )}
               {data.reprocess && (
                 <Button
                   disabled={locked}
@@ -757,7 +841,7 @@ export function Transcript({
                   }}
                 >
                   <AudioLines />
-                  Убрать эхо
+                  Повторная обработка
                 </Button>
               )}
               {(count > 0 || duplicates) && (

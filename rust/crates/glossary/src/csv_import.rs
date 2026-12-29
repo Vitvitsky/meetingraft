@@ -14,12 +14,14 @@ pub fn parse_csv(csv: &str) -> Result<(Vec<GlossaryTerm>, u32), String> {
     let columns = parse_record(header).ok_or_else(|| "Некорректный заголовок CSV".to_owned())?;
     validate_header(&columns)?;
 
+    let kind_index = columns.iter().position(|column| column == "kind");
     let meeting_id_index = columns.iter().position(|column| column == "meeting_id");
     let mut terms = Vec::new();
     let mut skipped = 0_u32;
 
     for line in lines.filter(|line| !line.trim().is_empty()) {
-        let parsed = parse_record(line).and_then(|values| parse_row(&values, meeting_id_index));
+        let parsed =
+            parse_record(line).and_then(|values| parse_row(&values, meeting_id_index, kind_index));
         match parsed {
             Some(term) => terms.push(term),
             None => skipped += 1,
@@ -87,7 +89,11 @@ fn validate_header(columns: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_row(values: &[String], meeting_id_index: Option<usize>) -> Option<GlossaryTerm> {
+fn parse_row(
+    values: &[String],
+    meeting_id_index: Option<usize>,
+    kind_index: Option<usize>,
+) -> Option<GlossaryTerm> {
     if values.len() < REQUIRED_COLUMNS.len() {
         return None;
     }
@@ -112,9 +118,14 @@ fn parse_row(values: &[String], meeting_id_index: Option<usize>) -> Option<Gloss
         canonical: canonical.to_owned(),
         language,
         scope,
-        // Импортированные термины остаются заменами: человек привёз
-        // готовый словарь замен, менять его смысл импортом нельзя.
-        kind: GlossaryKind::Replacement,
+        kind: match kind_index {
+            None => GlossaryKind::Replacement,
+            Some(i) => match values.get(i)?.as_str() {
+                "hint" => GlossaryKind::Hint,
+                "replacement" => GlossaryKind::Replacement,
+                _ => return None,
+            },
+        },
     })
 }
 

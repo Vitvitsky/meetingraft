@@ -231,11 +231,22 @@ fn restructure(
         return Err("Нельзя удалить последнюю реплику.".into());
     }
     postcall::revisions::order_rows(&mut rows);
+    append(root, db, id, source, &before, &rows)
+}
+
+fn append(
+    root: &Path,
+    db: &LibrarySnapshot,
+    id: &str,
+    source: u32,
+    before: &[domain::FinalSegment],
+    rows: &[domain::FinalSegment],
+) -> Result<Editor, String> {
     let version = source.checked_add(1).ok_or(STALE)?;
     let doc = domain::FinalTranscript {
         meeting_id: id.into(),
         version,
-        body_markdown: postcall::render_segments(&rows, &db.speakers(id).map_err(|_| READ)?),
+        body_markdown: postcall::render_segments(rows, &db.speakers(id).map_err(|_| READ)?),
         created_at_ms: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| READ)?
@@ -243,9 +254,50 @@ fn restructure(
     };
     storage::AudioManifestStore::open(root)
         .map_err(|_| READ)?
-        .append_editor_version(source, &before, &doc, &rows)
+        .append_editor_version(source, before, &doc, rows)
         .map_err(|_| "Не удалось сохранить новую версию. Обновите редактор.")?;
     load(&snapshot(root)?, id, version)
+}
+
+fn normalize_version(
+    root: &Path,
+    id: &str,
+    version: u32,
+    revision: &str,
+) -> Result<Editor, String> {
+    let _guard = lock(root)?;
+    let db = snapshot(root)?;
+    let current = load(&db, id, version)?;
+    if current.revision != revision || current.versions.first() != Some(&version) {
+        return Err(STALE.into());
+    }
+    let before = db.segments(id, version).map_err(|_| READ)?;
+    let mut rows = before.clone();
+    let engine = glossary::GlossaryEngine::from_terms(glossary::active_terms(
+        &db.terms().map_err(|_| READ)?,
+        Some(id),
+    ));
+    for row in &mut rows {
+        if !row.text_edited {
+            row.text = engine.normalize_caption(&row.text);
+        }
+    }
+    if rows == before {
+        return Err("Подходящих замен нет. Версия осталась прежней.".into());
+    }
+    append(root, &db, id, version, &before, &rows)
+}
+#[tauri::command]
+pub(crate) async fn editor_glossary(
+    app: tauri::AppHandle,
+    id: String,
+    version: u32,
+    revision: String,
+) -> Result<Editor, String> {
+    let root = super::models::root(&app)?;
+    tauri::async_runtime::spawn_blocking(move || normalize_version(&root, &id, version, &revision))
+        .await
+        .map_err(|_| READ)?
 }
 
 fn apply(
@@ -469,6 +521,7 @@ pub(crate) struct Preparation(Mutex<Option<Job>>);
 
 #[derive(Serialize)]
 pub(crate) struct Progress {
+    error: String,
     state: String,
     done: u32,
     total: u32,
@@ -479,6 +532,7 @@ impl Job {
         let p = self.core.final_rebuild_progress(self.job.clone());
         Progress {
             state: p.state,
+            error: p.error,
             done: p.done,
             total: p.total,
         }
@@ -499,19 +553,38 @@ pub(crate) fn preparing(app: &tauri::AppHandle) -> bool {
     false
 }
 
-fn prepare(root: &Path, id: String, version: u32, revision: Option<&str>) -> Result<Job, String> {
+fn prepare(
+    root: &Path,
+    id: String,
+    version: u32,
+    revision: Option<&str>,
+    choice: Option<&str>,
+) -> Result<Job, String> {
     let guard = lock(root)?;
     let current = load(&snapshot(root)?, &id, version)?;
     if !(current.prepare || (current.reprocess && revision == Some(&current.revision))) {
         return Err(STALE.into());
     }
-    let settings = model_settings::Settings::load(root)?.unwrap_or_default();
+    let mut settings = model_settings::Settings::load(root)?.unwrap_or_default();
+    if let Some(selected) = choice {
+        settings.batch = selected.to_owned();
+    }
+    crate::lab::batch::validate(root, &settings.batch)?;
     let (engine, model) = settings.batch_selection();
-    if engine == "gigaam" {
-        return Err(
-            "Для редактора в этой сборке выберите Whisper в настройках финальной расшифровки."
-                .into(),
+    if engine == "external" {
+        let core = MeetingCore::with_data_root(root.to_string_lossy().into_owned());
+        let job = core.start_local_rebuild(
+            id.clone(),
+            current.reprocess.then_some(version),
+            crate::lab::batch::create(root, model),
+            model.into(),
         );
+        return Ok(Job {
+            core,
+            job,
+            id,
+            _lock: guard,
+        });
     }
     let files = model_settings::inventory(root);
     if (model == "auto" && files.automatic.is_none())
@@ -542,6 +615,7 @@ pub(crate) fn editor_prepare(
     id: String,
     version: u32,
     revision: Option<String>,
+    model: Option<String>,
 ) -> Result<(), String> {
     let mut current = state.0.lock().unwrap();
     if current.as_ref().is_some_and(Job::running) {
@@ -553,6 +627,7 @@ pub(crate) fn editor_prepare(
         id,
         version,
         revision.as_deref(),
+        model.as_deref(),
     )?);
     Ok(())
 }
@@ -587,7 +662,7 @@ pub(crate) fn editor_progress(
 #[cfg(test)]
 pub(crate) fn check_preparation(root: &Path, id: &str) {
     let before = snapshot(root).unwrap().transcripts(id).unwrap();
-    let job = prepare(root, id.into(), before[0].version, None).unwrap();
+    let job = prepare(root, id.into(), before[0].version, None, None).unwrap();
     let start = std::time::Instant::now();
     while job.running() {
         assert!(start.elapsed().as_secs() < 120);
@@ -777,6 +852,40 @@ mod tests {
         drop(db);
         assert!(!load(&snap(), "a", 1).unwrap().rows[0].audio);
         assert!(audio(&snap(), "a", 1, 0).is_err());
+        let last = load(&snap(), "a", 4).unwrap();
+        apply(
+            &root,
+            "a",
+            4,
+            0,
+            &last.revision,
+            Change::Term {
+                surface: "два".into(),
+                canonical: "II".into(),
+                language: "ru".into(),
+                global: false,
+                replacement: true,
+            },
+        )
+        .unwrap();
+        assert!(normalize_version(&root, "a", 3, &next.revision).is_err());
+        let normalized = normalize_version(&root, "a", 4, &last.revision).unwrap();
+        assert_eq!(normalized.rows[0].text, "II");
+        assert_eq!(normalized.rows[0].speaker, last.rows[0].speaker);
+        assert_eq!(load(&snap(), "a", 4).unwrap().rows[0].text, "два");
+        let edited = apply(
+            &root,
+            "a",
+            5,
+            0,
+            &normalized.revision,
+            Change::Text {
+                text: "два слова".into(),
+            },
+        )
+        .unwrap();
+        assert!(normalize_version(&root, "a", 5, &edited.revision).is_err());
+        assert_eq!(load(&snap(), "a", 5).unwrap().rows[0].text, "два слова");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
@@ -789,10 +898,37 @@ fn replay_revision_copy() {
     let db = snapshot(&dir).unwrap();
     let id = db.meetings().unwrap()[0].id.clone();
     let v = db.editable_version(&id).unwrap().unwrap();
+    if std::env::var_os("RAFT_REVISION_MODEL").is_some() {
+        let source = load(&db, &id, v).unwrap();
+        let row = source
+            .rows
+            .iter()
+            .find(|r| !r.manual && r.original.is_none())
+            .unwrap();
+        apply(
+            &dir,
+            &id,
+            v,
+            row.index,
+            &source.revision,
+            Change::Text {
+                text: "Контроль ручной правки".into(),
+            },
+        )
+        .unwrap();
+    }
+    let db = snapshot(&dir).unwrap();
     let old = load(&db, &id, v).unwrap();
     let before = db.segments(&id, v).unwrap();
     assert!(old.reprocess);
-    let job = prepare(&dir, id.clone(), v, Some(&old.revision)).unwrap();
+    let job = prepare(
+        &dir,
+        id.clone(),
+        v,
+        Some(&old.revision),
+        std::env::var("RAFT_REVISION_MODEL").ok().as_deref(),
+    )
+    .unwrap();
     let started = std::time::Instant::now();
     while job.running() {
         assert!(started.elapsed().as_secs() < 1800);

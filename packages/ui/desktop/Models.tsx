@@ -33,7 +33,8 @@ type Settings = {
   post: string | null;
   profiles: Profile[];
 };
-type Snapshot = {
+export type Snapshot = {
+  external?: string[];
   lan?: Target | null;
   keychain?: boolean;
   lan_error?: string;
@@ -249,7 +250,7 @@ export function Models({ onDirty }: { onDirty: (value: boolean) => void }) {
         )}
       </main>
     );
-  const { whisper, gigaam, automatic } = saved.inventory;
+  const { whisper, automatic } = saved.inventory;
   const auto = automatic?.replace(/^ggml-|\.bin$/g, "") ?? "нет файлов";
   function change(patch: Partial<Settings>) {
     set({ ...draft!, ...patch });
@@ -292,9 +293,8 @@ export function Models({ onDirty }: { onDirty: (value: boolean) => void }) {
             <span>
               Финальная расшифровка
               <small>
-                {gigaam
-                  ? "При пересборке «Авто» выбирает GigaAM для русского. Для смешанной речи выберите Whisper."
-                  : "При пересборке записи с разными языками используйте Whisper."}
+                Авто использует Whisper. GigaAM v4 и TinyASR работают локально с
+                русской речью.
               </small>
             </span>
             <select
@@ -302,12 +302,7 @@ export function Models({ onDirty }: { onDirty: (value: boolean) => void }) {
               value={draft.batch}
               onChange={(e) => change({ batch: e.target.value })}
             >
-              <option value="auto">Авто</option>
-              <option value="whisper">Whisper · {auto}</option>
-              {options}
-              <option value="gigaam" disabled={!gigaam}>
-                GigaAM · только RU{gigaam ? "" : " · нет файлов"}
-              </option>
+              <BatchOptions snapshot={saved} value={draft.batch} />
             </select>
           </label>
           <label>
@@ -330,14 +325,18 @@ export function Models({ onDirty }: { onDirty: (value: boolean) => void }) {
           </label>
         </div>
         {(!automatic ||
-          [draft.live, draft.batch].some((id) =>
-            id === "gigaam"
-              ? !gigaam
-              : !["auto", "whisper"].includes(id) && !whisper.includes(id),
+          [draft.live, draft.batch].some(
+            (id) =>
+              !["auto", "whisper", ...(saved.external ?? [])].includes(id) &&
+              !whisper.includes(id),
           )) && (
           <Feedback
             error
-            message="Не хватает файлов распознавания. Установите модели в настройках MeetingRaft для macOS и обновите список."
+            message={
+              draft.batch === "gigaam"
+                ? "Прежняя GigaAM v3 недоступна. Выберите модель финальной расшифровки и сохраните настройки."
+                : "Проверьте установку выбранных моделей и обновите список."
+            }
           />
         )}
         <div className="heading">
@@ -441,5 +440,41 @@ export function Models({ onDirty }: { onDirty: (value: boolean) => void }) {
         </div>
       </div>
     </main>
+  );
+}
+
+export function BatchOptions({
+  snapshot,
+  value,
+}: {
+  snapshot: Snapshot;
+  value: string;
+}) {
+  const { whisper, automatic } = snapshot.inventory;
+  const extra = snapshot.external ?? [];
+  return (
+    <>
+      <option value="auto" disabled={!automatic}>
+        Авто · Whisper {automatic?.replace(/^ggml-|\.bin$/g, "")}
+      </option>
+      <option value="whisper" disabled={!automatic}>
+        Whisper · автоматически
+      </option>
+      {whisper.map((id) => (
+        <option key={id} value={id}>
+          Whisper {id}
+        </option>
+      ))}
+      {extra.map((id) => (
+        <option key={id} value={id}>
+          {id === "gigaam-v4" ? "GigaAM v4" : "TinyASR"} · по паузам
+        </option>
+      ))}
+      {!["auto", "whisper", ...whisper, ...extra].includes(value) && (
+        <option disabled value={value}>
+          {value === "gigaam" ? "GigaAM v3" : value} · недоступна
+        </option>
+      )}
+    </>
   );
 }

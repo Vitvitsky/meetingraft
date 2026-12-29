@@ -111,6 +111,7 @@ impl Settings {
             "auto" => ("auto", "auto"),
             "whisper" => ("whisper", "auto"),
             "gigaam" => ("gigaam", "auto"),
+            "tinyasr" | "gigaam-v4" => ("external", &self.batch),
             id => ("whisper", id),
         }
     }
@@ -119,8 +120,10 @@ impl Settings {
         if self.live != "auto" && !WHISPER.contains(&self.live.as_str()) {
             return Err("Недоступная модель субтитров");
         }
-        if !matches!(self.batch.as_str(), "auto" | "whisper" | "gigaam")
-            && !WHISPER.contains(&self.batch.as_str())
+        if !matches!(
+            self.batch.as_str(),
+            "auto" | "whisper" | "gigaam" | "gigaam-v4" | "tinyasr"
+        ) && !WHISPER.contains(&self.batch.as_str())
         {
             return Err("Недоступная модель финальной расшифровки");
         }
@@ -231,6 +234,30 @@ mod tests {
         s.profiles.pop();
         assert!(s.save(root).is_err());
         assert_eq!(Settings::load(root).unwrap().unwrap(), saved);
+    }
+
+    #[test]
+    fn external_batch_does_not_change_live_or_post() {
+        let dir = tempfile::tempdir().unwrap();
+        for model in ["gigaam-v4", "tinyasr"] {
+            let config = Settings {
+                batch: model.into(),
+                ..Settings::default()
+            };
+            config.save(dir.path()).unwrap();
+            let saved = Settings::load(dir.path()).unwrap().unwrap();
+            assert_eq!(saved.batch_selection(), ("external", model));
+            assert_eq!(saved.live, "auto");
+            assert!(saved.active().is_none());
+            assert!(
+                Settings {
+                    live: model.into(),
+                    ..saved
+                }
+                .save(dir.path())
+                .is_err()
+            );
+        }
     }
 
     #[test]

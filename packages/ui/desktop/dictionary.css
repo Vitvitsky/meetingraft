@@ -1,0 +1,56 @@
+.dictionary .heading {
+  flex-wrap: wrap;
+}
+.dictionary .heading h1 {
+  margin-right: auto;
+}
+.dictionary .model-box span {
+  overflow-wrap: anywhere;
+}
+.dictionary .model-box > div > svg.lucide {
+  padding: 0;
+  width: 16px;
+  height: 16px;
+  background: none;
+  color: var(--mut);
+}
+.dictionary .model-box {
+  margin-bottom: 20px;
+}
+.dictionary p {
+  margin-block: 12px;
+}
+.dict-filter,
+.dict-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.dict-fields label,
+.dictionary .model-form label {
+  min-width: 0;
+}
+.dictionary textarea {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--soft);
+  color: inherit;
+  resize: vertical;
+  padding: 14px;
+  user-select: text;
+}
+.dict-empty {
+  padding: 50px 10px;
+  text-align: center;
+  color: var(--mut);
+}
+@media (max-width: 900px) {
+  .dict-fields,
+  .dict-filter {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dictionary .model-box > div {
+    gap: 7px;
+    padding: 12px 8px;
+  }
+}

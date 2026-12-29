@@ -1416,7 +1416,30 @@ fn open_recording(
 impl MeetingCore {
     /// Повторный проход редактора Desktop без переноса журнала из прошлых версий.
     pub fn start_editor_rebuild(&self, meeting_id: String, version: u32) -> String {
-        self.start_rebuild(meeting_id, "Вы".into(), "Система".into(), Some(version))
+        self.start_rebuild(
+            meeting_id,
+            "Вы".into(),
+            "Система".into(),
+            Some(version),
+            None,
+        )
+    }
+
+    /// Локальный движок Desktop проходит общий путь версий и правок.
+    pub fn start_local_rebuild(
+        &self,
+        meeting_id: String,
+        version: Option<u32>,
+        engine: Box<dyn stt::BatchTranscriber>,
+        name: String,
+    ) -> String {
+        self.start_rebuild(
+            meeting_id,
+            "Вы".into(),
+            "Система".into(),
+            version,
+            Some((engine, name)),
+        )
     }
 
     fn start_rebuild(
@@ -1425,6 +1448,7 @@ impl MeetingCore {
         mic_speaker_name: String,
         system_speaker_name: String,
         editor_version: Option<u32>,
+        external: Option<rebuild::Engine>,
     ) -> String {
         let guard = self.inner.lock().expect("meeting core poisoned");
         let params = rebuild::RebuildParams {
@@ -1444,7 +1468,7 @@ impl MeetingCore {
 
         let job_id = Uuid::new_v4().to_string();
         self.jobs.start(job_id, meeting_id, move |handle| {
-            rebuild::run_rebuild(params, handle)
+            rebuild::run_rebuild(params, handle, external)
         })
     }
 }
@@ -2999,11 +3023,23 @@ impl MeetingCore {
         mic_speaker_name: String,
         system_speaker_name: String,
     ) -> String {
-        self.start_rebuild(meeting_id, mic_speaker_name, system_speaker_name, None)
+        self.start_rebuild(
+            meeting_id,
+            mic_speaker_name,
+            system_speaker_name,
+            None,
+            None,
+        )
     }
 
     pub fn start_final_rebuild(&self, meeting_id: String) -> String {
-        self.start_rebuild(meeting_id, "You".to_string(), "Others".to_string(), None)
+        self.start_rebuild(
+            meeting_id,
+            "You".to_string(),
+            "Others".to_string(),
+            None,
+            None,
+        )
     }
 
     /// Состояние прохода; пустой `state` — задачи с таким id нет.
