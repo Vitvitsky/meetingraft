@@ -87,7 +87,13 @@ fn shift(segments: Vec<TranscriptSegment>, by_ms: u64) -> Vec<TranscriptSegment>
 const TRANSCRIBE_SHARE: f32 = 0.8;
 const PROGRESS_STEPS: u32 = 100;
 
-pub fn run_rebuild(params: RebuildParams, handle: &JobHandle) -> Result<(), String> {
+pub type Engine = (Box<dyn BatchTranscriber>, String);
+
+pub fn run_rebuild(
+    params: RebuildParams,
+    handle: &JobHandle,
+    external: Option<Engine>,
+) -> Result<(), String> {
     let mut store = AudioManifestStore::open(&params.data_root).map_err(|e| e.to_string())?;
 
     let source = params
@@ -109,7 +115,10 @@ pub fn run_rebuild(params: RebuildParams, handle: &JobHandle) -> Result<(), Stri
     let glossary = GlossaryEngine::from_terms(active_terms(&terms, Some(&params.meeting_id)));
     let prompt = glossary.build_whisper_prompt(800);
 
-    let (mut transcriber, engine_note) = open_transcriber(&params, &prompt)?;
+    let (mut transcriber, engine_note) = match external {
+        Some(engine) => engine,
+        None => open_transcriber(&params, &prompt)?,
+    };
 
     // Дорожки распознаются раздельно — только так канал сегмента известен
     // точно, без эвристики доминирования из live (ADR-009).

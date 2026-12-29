@@ -1,5 +1,6 @@
 import { CitedText } from "./Daily";
 import { Summaries } from "./Summaries";
+import { Dictionary } from "./Dictionary";
 import { Lab } from "./Lab";
 import { Transcript } from "./Transcript";
 import { Recording, RecordButton, useRecording } from "./Recording";
@@ -9,6 +10,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   AudioLines,
   Boxes,
+  BookOpen,
   LockKeyhole,
   RefreshCw,
   FileText,
@@ -253,6 +255,7 @@ export function Library({
   const [query, search] = useState("");
   const [lab, showLab] = useState(false);
   const [labBusy, setLabBusy] = useState(false);
+  const [dictionary, showDictionary] = useState(false);
   const [models, setModels] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [editor, openEditor] = useState<{
@@ -340,8 +343,11 @@ export function Library({
             <button
               key={i}
               disabled={locked}
-              aria-pressed={!lab && !recording && !models && i === filter}
+              aria-pressed={
+                !lab && !dictionary && !recording && !models && i === filter
+              }
               onClick={() => {
+                showDictionary(false);
                 showLab(false);
                 setModels(false);
                 setFilter(i);
@@ -358,6 +364,7 @@ export function Library({
             disabled={locked || loading}
             onClick={() => {
               setModels(false);
+              showDictionary(false);
               showLab(true);
             }}
           >
@@ -365,9 +372,22 @@ export function Library({
             Лаборатория
           </button>
           <button
-            disabled={labBusy || !!editor || recording || recorder.busy}
+            aria-pressed={dictionary}
+            disabled={locked || loading}
+            onClick={() => {
+              showLab(false);
+              setModels(false);
+              showDictionary(true);
+            }}
+          >
+            <BookOpen />
+            Глоссарий
+          </button>
+          <button
+            disabled={locked && !models}
             aria-pressed={models}
             onClick={() => {
+              showDictionary(false);
               showLab(false);
               setModels(true);
             }}
@@ -415,6 +435,19 @@ export function Library({
               }))}
             selected={chosen?.id}
             onBusy={setLabBusy}
+          />
+        ) : dictionary ? (
+          <Dictionary
+            onDirty={setDirty}
+            meetings={meetings.map((m) => ({
+              id: m.id,
+              label:
+                day.format(m.startedAt) +
+                " · " +
+                time.format(m.startedAt) +
+                " · " +
+                title(m),
+            }))}
           />
         ) : models ? (
           <Models onDirty={setDirty} />

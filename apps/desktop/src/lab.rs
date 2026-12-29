@@ -1,3 +1,4 @@
+pub(crate) mod batch;
 mod external;
 pub(crate) mod reference;
 mod windows;

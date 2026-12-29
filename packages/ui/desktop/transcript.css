@@ -224,3 +224,18 @@
   align-items: center;
   font-size: 14px;
 }
+.tr-engine {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+  margin-block: 12px;
+  flex-wrap: wrap;
+}
+.tr-engine select {
+  max-width: 100%;
+  width: auto;
+}
+.tr-bar {
+  flex-wrap: wrap;
+}

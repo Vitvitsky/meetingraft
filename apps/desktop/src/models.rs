@@ -7,6 +7,7 @@ use tauri::Manager;
 pub(crate) struct State {
     settings: Settings,
     inventory: Inventory,
+    external: Vec<String>,
     persisted: bool,
     lan: Option<crate::lan::Target>,
     keychain: bool,
@@ -33,6 +34,7 @@ pub(crate) fn model_settings_load(app: tauri::AppHandle) -> Result<State, String
         persisted: saved.is_some(),
         settings: saved.unwrap_or_default(),
         inventory: inventory(&root),
+        external: crate::lab::batch::installed(&root),
     })
 }
 
@@ -41,7 +43,9 @@ pub(crate) fn model_settings_save(
     app: tauri::AppHandle,
     settings: Settings,
 ) -> Result<State, String> {
-    settings.save(&root(&app)?)?;
+    let path = root(&app)?;
+    crate::lab::batch::validate(&path, &settings.batch)?;
+    settings.save(&path)?;
     model_settings_load(app)
 }
 

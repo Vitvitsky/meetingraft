@@ -1,3 +1,4 @@
+mod dictionary;
 mod editor;
 mod lab;
 mod lan;
@@ -226,6 +227,9 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
             editor::editor_load,
             editor::editor_save,
             editor::editor_audio,
+            dictionary::dictionary,
+            dictionary::dictionary_export,
+            editor::editor_glossary,
             editor::editor_prepare,
             editor::editor_progress,
             models::model_settings_load,

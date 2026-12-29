@@ -169,6 +169,7 @@ test("Независимые назначения и несколько лока
                 ? JSON.parse(saved)
                 : { live: "auto", batch: "auto", post: null, profiles: [] },
               persisted: !!saved,
+              external: ["tinyasr", "gigaam-v4"],
               inventory: {
                 automatic: "ggml-large-v3-turbo.bin",
                 whisper: ["base", "large-v3-turbo"],
@@ -187,6 +188,9 @@ test("Независимые назначения и несколько лока
   const batch = page.getByLabel("Финальная расшифровка");
   const post = page.getByLabel("Постобработка");
   await live.selectOption("base");
+  await batch.selectOption("tinyasr");
+  await batch.selectOption("gigaam-v4");
+  await expect(live).toHaveValue("base");
   await batch.selectOption("large-v3-turbo");
   for (const name of ["alpha", "beta"]) {
     await page.getByText("Добавить модель", { exact: true }).click();
@@ -449,7 +453,17 @@ test("Редактор · версия, фрагмент, текст, спике
                 if (args.version === 1)
                   return { ...data(), version: 1, rows: [] };
                 return data();
+              case "model_settings_load":
+                return {
+                  settings: { batch: "gigaam" },
+                  inventory: { automatic: "ggml-base.bin", whisper: ["base"] },
+                  external: ["tinyasr", "gigaam-v4"],
+                };
               case "editor_prepare":
+                sessionStorage.setItem(
+                  "chosenEngine",
+                  String((args as { model?: string }).model),
+                );
                 running = true;
                 break;
               case "editor_progress":
@@ -493,6 +507,7 @@ test("Редактор · версия, фрагмент, текст, спике
   });
   await page.goto("/");
   await page.getByText("Редактор расшифровки").click();
+  await page.getByLabel("Модель для этой версии").selectOption("tinyasr");
   await page.getByText("Подготовить редактор").click();
   await expect(page.getByLabel("Версия расшифровки")).toHaveValue("2");
   await expect(page.getByLabel("Прослушать реплику")).toHaveCount(2);
@@ -553,8 +568,12 @@ test("Редактор · версия, фрагмент, текст, спике
   await expect(page.locator(".tr-compare")).toContainText("эл эл эм");
   await page.getByText("К репликам").click();
   await page.getByLabel("Версия расшифровки").selectOption("2");
-  await page.getByText("Убрать эхо").click();
+  await page.getByText("Повторная обработка", { exact: true }).click();
+  await page.getByLabel("Модель для этой версии").selectOption("gigaam-v4");
   await page.getByText("Создать версию").click();
+  await expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem("chosenEngine")))
+    .toBe("gigaam-v4");
   await expect(page.getByLabel("Разделить реплику").first()).toBeEnabled();
   await page.setViewportSize({ width: 740, height: 540 });
   await page.getByRole("button", { name: "Тёмная" }).click();
@@ -1489,4 +1508,81 @@ test("Итоги, письмо и собственный шаблон в биб�
   await button("Реплика 01:02").click();
   await expect(button("Реплика 01:02")).toHaveAttribute("aria-pressed", "true");
   await page.screenshot({ path: info.outputPath("daily-check.png") });
+});
+test("Глоссарий сохраняет область, поддерживает поиск, экспорт и удаление", async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    let entries: {
+      id: string;
+      surface: string;
+      canonical: string;
+      language: string;
+      meeting: string;
+      replacement: boolean;
+    }[] = [];
+    Object.defineProperty(window, "__TAURI__", {
+      value: {
+        window: { getCurrentWindow: () => ({ setTheme: async () => {} }) },
+        core: {
+          invoke: async (
+            command: string,
+            args: {
+              request: { entry: (typeof entries)[number]; action: string };
+            },
+          ) => {
+            if (command === "library_list")
+              return [
+                {
+                  id: "m",
+                  startedAt: 10,
+                  title: "Проверка",
+                  duration: 20,
+                  artifactCount: 0,
+                },
+              ];
+            if (command === "dictionary") {
+              const r = args.request;
+              if (r.action === "save") entries = [{ ...r.entry, id: "x" }];
+              if (r.action === "delete") entries = [];
+              return { entries, revision: "r" };
+            }
+            return null;
+          },
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Глоссарий" }).click();
+  await page.getByRole("button", { name: "Добавить", exact: true }).click();
+  await page.getByLabel("Как распознано").fill("графану");
+  await page.getByLabel("Как писать").fill("Grafana");
+  await page.getByLabel("Где применять").selectOption("m");
+  await page.getByRole("button", { name: "Сохранить" }).click();
+  const q = page.getByLabel("Поиск по словарю");
+  await q.fill("другое");
+  await expect(page.getByText("Совпадений нет")).toBeVisible();
+  await q.fill("graf");
+  await expect(
+    page.getByText("графану", { exact: false }).first(),
+  ).toBeVisible();
+  await page.screenshot({ path: info.outputPath("dictionary.png") });
+  await page.getByRole("button", { name: "Тёмная" }).click();
+  await page.setViewportSize({ width: 740, height: 540 });
+  await page.screenshot({
+    animations: "disabled",
+    path: info.outputPath("dictionary-dark.png"),
+  });
+  await page.getByText("Экспорт CSV", { exact: true }).click();
+  await expect(page.getByLabel("Текст CSV")).toHaveValue(
+    /"meeting","m","replacement"/,
+  );
+  await page.getByText("Закрыть", { exact: true }).click();
+  await page.getByLabel("Изменить графану").click();
+  await expect(page.getByLabel("Где применять")).toHaveValue("m");
+  await page.getByText("Отмена", { exact: true }).click();
+  await page.getByLabel("Удалить графану").click();
+  await page.getByText("Удалить", { exact: true }).click();
+  await expect(page.getByText("Добавьте первый термин")).toBeVisible();
 });

@@ -116,13 +116,26 @@ impl Drop for Worker {
     }
 }
 
+pub(super) trait Check {
+    fn check(&self) -> Result<(), String>;
+}
+impl Check for Lab {
+    fn check(&self) -> Result<(), String> {
+        Lab::check(self)
+    }
+}
 impl Worker {
-    pub(super) fn open(root: &Path, model: &str, lang: &str, lab: &Lab) -> Result<Self, String> {
+    pub(super) fn open(
+        root: &Path,
+        model: &str,
+        lang: &str,
+        lab: &dyn Check,
+    ) -> Result<Self, String> {
         let mut cmd = command(root, model).ok_or("Проверьте установку распознавателя.")?;
         cmd.args(["--language", lang]);
         Self::spawn(cmd, model, lab)
     }
-    fn spawn(mut cmd: Command, model: &str, lab: &Lab) -> Result<Self, String> {
+    fn spawn(mut cmd: Command, model: &str, lab: &dyn Check) -> Result<Self, String> {
         let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -165,7 +178,7 @@ impl Worker {
             self.model
         )
     }
-    fn wait(&self, lab: &Lab) -> Result<String, String> {
+    fn wait(&self, lab: &dyn Check) -> Result<String, String> {
         let started = Instant::now();
         loop {
             lab.check()?;
@@ -179,7 +192,7 @@ impl Worker {
             }
         }
     }
-    pub(super) fn request(&self, lab: &Lab, pcm: &[i16]) -> Result<String, String> {
+    pub(super) fn request(&self, lab: &dyn Check, pcm: &[i16]) -> Result<String, String> {
         if pcm.is_empty() || pcm.len() > 30 * RATE as usize {
             return Err(super::AUDIO.into());
         }
@@ -188,7 +201,7 @@ impl Worker {
     }
     pub(super) fn transcribe(
         &self,
-        lab: &Lab,
+        lab: &dyn Check,
         pcm: &[i16],
     ) -> Result<(String, Option<u64>), String> {
         let line = self.request(lab, pcm)?;
@@ -204,7 +217,7 @@ impl Worker {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    fn stub(script: &str, lab: &Lab) -> Result<Worker, String> {
+    fn stub(script: &str, lab: &dyn Check) -> Result<Worker, String> {
         let mut cmd = Command::new("/bin/sh");
         cmd.args(["-c", script]);
         Worker::spawn(cmd, "tinyasr-live", lab)
