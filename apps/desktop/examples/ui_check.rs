@@ -133,7 +133,7 @@ fn check(window: &WebviewWindow) -> Result<(), String> {
             if std::env::var_os("MEETINGRAFT_CHECK_WINDOWS").is_some() {
                 let open = r#"[...document.querySelectorAll('.lab-history')].find(b=>b.textContent.includes('окна 15 с') && b.textContent.includes('окна 30 с'))?.click();true"#;
                 evaluate(window, open)?;
-                let ready = r#"!!document.querySelector('.lab select[aria-label="Пропущенные реплики"]') && document.querySelectorAll('.lab-speed tbody tr').length>=2"#;
+                let ready = r#"!!document.querySelector('.lab select[aria-label="Фильтр реплик"]') && document.querySelectorAll('.lab-speed tbody tr').length>=2"#;
                 for _ in 0..50 {
                     if evaluate(window, ready)? == "true" {
                         break;

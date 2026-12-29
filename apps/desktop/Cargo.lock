@@ -1959,6 +1959,7 @@ dependencies = [
  "meetingraft-bench",
  "meetingraft-domain",
  "meetingraft-ffi",
+ "meetingraft-glossary",
  "meetingraft-local-http",
  "meetingraft-model-settings",
  "meetingraft-postcall",
