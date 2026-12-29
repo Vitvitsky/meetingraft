@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 
 test("Тема сохраняется, выбор и текст остаются при переключении", async ({
   page,
@@ -581,9 +581,7 @@ test("Редактор · версия, фрагмент, текст, спике
   await expect(page.locator("article")).toContainText("эл эл эм");
 });
 
-test("Лаборатория · сравнение, отмена, голосование и история", async ({
-  page,
-}, info) => {
+async function mockLab(page: Page) {
   await page.addInitScript(() => {
     const models = ["base", "large-v3-turbo", "tinyasr-live"];
     const rows = [
@@ -628,7 +626,12 @@ test("Лаборатория · сравнение, отмена, голосов
               index: number;
               choice: number | null;
               cancel: boolean;
-              change: { index: number; text: string | null; training: boolean };
+              change: {
+                index: number;
+                text: string | null;
+                training: boolean;
+                mark?: string;
+              };
             },
           ) => {
             const result = JSON.parse(sessionStorage.getItem("lab") ?? "null");
@@ -709,6 +712,18 @@ test("Лаборатория · сравнение, отмена, голосов
                       preview: false,
                       rows,
                       block_reader: true,
+                      comparison: [
+                        {
+                          same: false,
+                          spoken: [true, true, true],
+                          highlights: [[3, 4, 5], [3], [3]],
+                        },
+                        {
+                          same: false,
+                          spoken: [false, true, true],
+                          highlights: [[], [0, 1], [0, 1]],
+                        },
+                      ],
                       checked: [null, null],
                       totals: null,
                     }),
@@ -719,12 +734,13 @@ test("Лаборатория · сравнение, отмена, голосов
                 sessionStorage.removeItem("examples");
                 break;
               case "lab_reference": {
-                const { index, text, training } = args.change;
+                const { index, text, training, mark } = args.change;
                 const reference = {
                   channel: "mic",
                   start: 1100,
                   end: 5800,
-                  text,
+                  text: text ?? "",
+                  mark,
                   training,
                 };
                 const scores = [3, 0, 1].map((n) => ({
@@ -734,11 +750,15 @@ test("Лаборатория · сравнение, отмена, голосов
                   deletions: 0,
                   rate: n / 4,
                 }));
-                result.checked[index] = text ? { reference, scores } : null;
+                result.checked[index] = mark
+                  ? { reference, scores: [] }
+                  : text
+                    ? { reference, scores }
+                    : null;
                 result.totals = text ? scores : null;
                 sessionStorage.setItem(
                   "examples",
-                  JSON.stringify(text ? [reference] : []),
+                  JSON.stringify(text || mark ? [reference] : []),
                 );
                 sessionStorage.setItem("lab", JSON.stringify(result));
                 return result;
@@ -765,6 +785,87 @@ test("Лаборатория · сравнение, отмена, голосов
       },
     });
   });
+}
+
+test("Лаборатория · общий вариант, быстрый эталон и отметки", async ({
+  page,
+}, info) => {
+  await mockLab(page);
+  await page.goto("/");
+  await page.evaluate(() => {
+    sessionStorage.setItem(
+      "lab",
+      JSON.stringify({
+        id: "test",
+        meeting: "one",
+        created: 1700000000000,
+        preview: false,
+        language: "ru",
+        models: ["base", "large-v3-turbo", "tinyasr-live"],
+        elapsed: [400, 300, 120],
+        block_reader: true,
+        rows: [
+          {
+            channel: "mic",
+            start: 1100,
+            end: 5800,
+            texts: ["Давайте начнём.", "Давайте начнем.", "давайте начнём!"],
+            choice: null,
+          },
+        ],
+        comparison: [
+          { same: true, spoken: [true, true, true], highlights: [[], [], []] },
+        ],
+        checked: [null],
+        totals: null,
+      }),
+    );
+  });
+  const open = async () => {
+    await page.getByText("Лаборатория", { exact: true }).click();
+    await page.locator(".lab-history").click();
+  };
+  await open();
+  await expect(page.getByLabel(/Только различия/)).toBeDisabled();
+  await expect(page.locator(".lab mark")).toHaveCount(0);
+  await expect(page.getByText("Варианты совпадают")).toBeVisible();
+  await page.getByRole("button", { name: "Все варианты верны" }).click();
+  await expect(page.getByText("Выбрано 1 из 1")).toBeVisible();
+  await page.getByText("Подтвердить как эталон").click();
+  await expect(page.getByText("WER · проверено 1 из 1")).toBeVisible();
+  await page.reload();
+  await open();
+  await expect(
+    page.getByRole("button", { name: /Все варианты верны/ }),
+  ).toBeDisabled();
+  await page.getByText("Изменить эталон").click();
+  await expect(page.getByLabel("Текст эталона")).toHaveValue("Давайте начнём.");
+  await expect(
+    page.getByLabel("Включить в выборку для дообучения"),
+  ).not.toBeChecked();
+  await page.getByRole("button", { name: "Нет речи / шум" }).click();
+  await page.getByRole("button", { name: "Заменить эталон" }).click();
+  await expect(page.getByText("WER · проверено 0 из 1")).toBeVisible();
+  for (const name of ["Эхо / дубль", "Неразборчивая речь"]) {
+    const btn = page.getByRole("button", { name, exact: true });
+    await btn.click();
+    await expect(btn).toBeDisabled();
+  }
+  await page.reload();
+  await open();
+  await expect(
+    page.getByRole("button", { name: "Неразборчивая речь", exact: true }),
+  ).toBeDisabled();
+  await page.getByText("Снять отметку").click();
+  await expect(page.getByText("Подтвердить как эталон")).toBeVisible();
+  await page.getByText("Варианты совпадают").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("common.png") });
+});
+
+test("Лаборатория · сравнение, отмена, голосование и история", async ({
+  page,
+}, info) => {
+  await mockLab(page);
   await page.goto("/");
   await page.getByText("Лаборатория", { exact: true }).click();
   await page.getByText("Сравнить нарезку TinyASR").click();

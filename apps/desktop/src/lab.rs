@@ -46,13 +46,37 @@ pub(crate) fn active(app: &tauri::AppHandle) -> bool {
             .load(std::sync::atomic::Ordering::SeqCst)
 }
 
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Verdict {
+    All,
+}
+
+// Числа и null остаются совместимы со старыми прогонами.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Choice {
+    Model(usize),
+    Shared(Verdict),
+}
+impl Choice {
+    fn valid(self, texts: &[String]) -> bool {
+        match self {
+            Self::Model(i) => i < texts.len(),
+            Self::Shared(_) => texts
+                .iter()
+                .all(|t| !meetingraft_bench::wer::normalize(t).is_empty()),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Row {
     channel: String,
     start: u64,
     end: u64,
     texts: Vec<String>,
-    choice: Option<usize>,
+    choice: Option<Choice>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -158,7 +182,7 @@ fn read(root: &Path, id: &str, run: &str) -> Result<Run, String> {
                 })))
         || data.rows.iter().any(|r| {
             r.texts.len() != data.models.len()
-                || r.choice.is_some_and(|i| i >= r.texts.len())
+                || r.choice.is_some_and(|c| !c.valid(&r.texts))
                 || !matches!(r.channel.as_str(), "mic" | "system")
                 || !(1..=30000).contains(&r.end.saturating_sub(r.start))
         })
@@ -545,12 +569,12 @@ fn choose(
     id: &str,
     run: &str,
     index: usize,
-    choice: Option<usize>,
+    choice: Option<Choice>,
 ) -> Result<(), String> {
     let _guard = super::editor::lock(root)?;
     let mut data = read(root, id, run)?;
     let row = data.rows.get_mut(index).ok_or(FILE)?;
-    if choice.is_some_and(|i| i >= row.texts.len()) {
+    if choice.is_some_and(|c| !c.valid(&row.texts)) {
         return Err(FILE.into());
     }
     row.choice = choice;
@@ -562,7 +586,7 @@ pub(crate) fn lab_choose(
     id: String,
     run: String,
     index: usize,
-    choice: Option<usize>,
+    choice: Option<Choice>,
 ) -> Result<(), String> {
     choose(&super::models::root(&app)?, &id, &run, index, choice)
 }
@@ -716,7 +740,13 @@ mod tests {
         json.as_object_mut().unwrap().remove("timings");
         fs::write(&path, json.to_string()).unwrap();
         assert!(read(root, "a", &run.id).unwrap().timings.is_empty());
-        let set = |choice| choose(root, "a", &run.id, 0, choice);
+        let set = |choice: Option<usize>| choose(root, "a", &run.id, 0, choice.map(Choice::Model));
+        let shared = Some(Choice::Shared(Verdict::All));
+        choose(root, "a", &run.id, 0, shared).unwrap();
+        assert_eq!(read(root, "a", &run.id).unwrap().rows[0].choice, shared);
+        assert_eq!(serde_json::to_string(&shared).unwrap(), r#""all""#);
+        assert!(!Choice::Shared(Verdict::All).valid(&["ok".into(), "...".into()]));
+        set(None).unwrap();
         assert!(set(Some(3)).is_err());
         assert!(read(root, "../a", &run.id).is_err());
         assert!(read(root, "a", "../file").is_err());
@@ -725,7 +755,10 @@ mod tests {
         set(Some(1)).unwrap();
         assert_eq!(catalog(root, "a").unwrap().history[0].chosen, 1);
         set(Some(0)).unwrap();
-        assert_eq!(read(root, "a", &run.id).unwrap().rows[0].choice, Some(0));
+        assert_eq!(
+            read(root, "a", &run.id).unwrap().rows[0].choice,
+            Some(Choice::Model(0))
+        );
         set(None).unwrap();
         assert_eq!(read(root, "a", &run.id).unwrap().rows[0].choice, None);
     }
@@ -805,8 +838,11 @@ mod tests {
             }
         }
         reference::check_fixture(&root, &run);
-        choose(&root, "demo", &key, 0, Some(1)).unwrap();
-        assert_eq!(read(&root, "demo", &key).unwrap().rows[0].choice, Some(1));
+        choose(&root, "demo", &key, 0, Some(Choice::Model(1))).unwrap();
+        assert_eq!(
+            read(&root, "demo", &key).unwrap().rows[0].choice,
+            Some(Choice::Model(1))
+        );
         assert!(before == fs::read(root.join("meetingraft.sqlite3")).unwrap());
     }
 }

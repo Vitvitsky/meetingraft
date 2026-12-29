@@ -5,8 +5,18 @@ use meetingraft_bench::wer::{normalize, wer, WerReport};
 const INVALID: &str = "Не удалось прочитать эталоны встречи. Файл оставлен без изменений.";
 const CONFLICT: &str = "Эталон изменился. Откройте сравнение заново.";
 
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+enum Mark {
+    Unclear,
+    Noise,
+    Echo,
+}
+
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 pub(crate) struct Reference {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mark: Option<Mark>,
     channel: String,
     start: u64,
     end: u64,
@@ -44,7 +54,11 @@ pub(super) fn load(root: &Path, id: &str) -> Result<Vec<Reference>, String> {
     for r in &refs {
         if !matches!(r.channel.as_str(), "mic" | "system")
             || !(1..=30000).contains(&r.end.saturating_sub(r.start))
-            || !valid(&r.text)
+            || (if r.mark.is_some() {
+                r.training || !r.text.is_empty()
+            } else {
+                !valid(&r.text)
+            })
             || !keys.insert((&r.channel, r.start, r.end))
         {
             return Err(INVALID.into());
@@ -84,7 +98,58 @@ pub(crate) struct Review {
     #[serde(flatten)]
     run: Run,
     checked: Vec<Option<Checked>>,
+    comparison: Vec<Comparison>,
     totals: Option<Vec<Score>>,
+}
+
+#[derive(Serialize)]
+struct Comparison {
+    same: bool,
+    spoken: Vec<bool>,
+    highlights: Vec<Vec<usize>>,
+}
+
+// Позиции относятся к исходным словам с пунктуацией, а сравнение — к токенам WER.
+fn compare(texts: &[String]) -> Comparison {
+    let words: Vec<_> = texts.iter().map(|t| normalize(t)).collect();
+    let same = words.windows(2).all(|pair| pair[0] == pair[1]);
+    let spoken = words.iter().map(|w| !w.is_empty()).collect();
+    let frequencies: Vec<_> = words
+        .iter()
+        .map(|line| {
+            let mut counts = std::collections::HashMap::new();
+            for word in line {
+                *counts.entry(word.as_str()).or_insert(0usize) += 1;
+            }
+            counts
+        })
+        .collect();
+    let highlights = texts
+        .iter()
+        .map(|text| {
+            if same {
+                return vec![];
+            }
+            let mut seen = std::collections::HashMap::new();
+            text.split_whitespace()
+                .enumerate()
+                .filter_map(|(i, raw)| {
+                    let word = normalize(raw).pop()?;
+                    let n = seen.entry(word.clone()).or_insert(0usize);
+                    *n += 1;
+                    frequencies
+                        .iter()
+                        .any(|other| other.get(word.as_str()).copied().unwrap_or_default() < *n)
+                        .then_some(i)
+                })
+                .collect()
+        })
+        .collect();
+    Comparison {
+        same,
+        spoken,
+        highlights,
+    }
 }
 
 fn review(run: Run, refs: &[Reference]) -> Review {
@@ -98,6 +163,12 @@ fn review(run: Run, refs: &[Reference]) -> Review {
         .iter()
         .map(|row| {
             let reference = *by_range.get(&(row.channel.as_str(), row.start, row.end))?;
+            if reference.mark.is_some() {
+                return Some(Checked {
+                    reference: reference.clone(),
+                    scores: vec![],
+                });
+            }
             let scores = row
                 .texts
                 .iter()
@@ -118,6 +189,7 @@ fn review(run: Run, refs: &[Reference]) -> Review {
         .collect();
     let totals = (totals[0].words > 0).then_some(totals);
     Review {
+        comparison: run.rows.iter().map(|r| compare(&r.texts)).collect(),
         run,
         checked,
         totals,
@@ -140,6 +212,7 @@ pub(crate) async fn lab_run(
 
 #[derive(Deserialize)]
 pub(crate) struct Edit {
+    mark: Option<Mark>,
     run: String,
     index: usize,
     previous: Option<Reference>,
@@ -165,9 +238,13 @@ fn edit(root: &Path, id: &str, edit: Edit) -> Result<Review, String> {
         return Err(CONFLICT.into());
     }
     refs.retain(|r| !r.matches(row));
-    if let Some(text) = edit.text {
+    if edit.mark.is_some() && (edit.text.is_some() || edit.training) {
+        return Err("Отметку нельзя использовать как текст или пример для обучения.".into());
+    }
+    if edit.text.is_some() || edit.mark.is_some() {
+        let text = edit.text.unwrap_or_default();
         let text = text.trim();
-        if !valid(text) {
+        if edit.mark.is_none() && !valid(text) {
             return Err("Введите слова эталона (до 8192 байт).".into());
         }
         let audio = LibrarySnapshot::open(root)
@@ -183,6 +260,7 @@ fn edit(root: &Path, id: &str, edit: Edit) -> Result<Review, String> {
             return Err(AUDIO.into());
         }
         refs.push(Reference {
+            mark: edit.mark,
             channel: row.channel.clone(),
             start: row.start,
             end: row.end,
@@ -232,6 +310,7 @@ pub(super) fn check_fixture(root: &Path, run: &Run) {
             root,
             &run.meeting,
             Edit {
+                mark: None,
                 run: run.id.clone(),
                 index,
                 previous: None,
@@ -296,7 +375,7 @@ mod tests {
                     start: 0,
                     end: 1000,
                     texts: vec!["ЕЖ!".into(), "ёж и кот".into()],
-                    choice: Some(1),
+                    choice: Some(Choice::Model(1)),
                 },
                 Row {
                     channel: "system".into(),
@@ -311,11 +390,68 @@ mod tests {
         run
     }
     #[test]
+    fn comparison_uses_wer_tokens_and_repetitions() {
+        let c = compare(&["Давайте начнём.".into(), " давайте   НАЧНЕМ! ".into()]);
+        assert!(c.same && c.highlights.iter().all(Vec::is_empty));
+        let c = compare(&["Давайте начнём.".into(), "Давайте начнем, начнём!".into()]);
+        assert!(!c.same);
+        assert_eq!(c.highlights, [vec![], vec![2]]);
+        assert!(!compare(&["а б".into(), "б а".into()]).same);
+        let empty = compare(&["".into(), "...".into()]);
+        assert!(empty.same && !empty.spoken.iter().any(|&v| v));
+    }
+
+    #[test]
+    fn marks_are_shared_reversible_and_never_scored() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let run = fixture(root);
+        let change = |previous, mark| Edit {
+            run: run.id.clone(),
+            index: 0,
+            previous,
+            mark,
+            text: None,
+            training: false,
+        };
+        let mut previous = None;
+        for mark in [Mark::Noise, Mark::Echo, Mark::Unclear] {
+            let review = edit(root, "demo", change(previous, Some(mark))).unwrap();
+            let item = review.checked[0].as_ref().unwrap();
+            assert_eq!(item.reference.mark, Some(mark));
+            assert!(item.scores.is_empty() && review.totals.is_none());
+            previous = load(root, "demo").unwrap().pop();
+            assert!(edit(root, "demo", change(None, None)).is_err());
+            let mut invalid = change(previous.clone(), Some(mark));
+            invalid.training = true;
+            assert!(edit(root, "demo", invalid).is_err());
+        }
+        let mut text = change(previous, None);
+        text.text = Some("ёж".into());
+        let checked = edit(root, "demo", text).unwrap();
+        assert_eq!(checked.totals.unwrap()[0].words, 1);
+        let next = edit(
+            root,
+            "demo",
+            change(load(root, "demo").unwrap().pop(), Some(Mark::Echo)),
+        )
+        .unwrap();
+        assert!(next.totals.is_none());
+        edit(
+            root,
+            "demo",
+            change(load(root, "demo").unwrap().pop(), None),
+        )
+        .unwrap();
+        assert!(load(root, "demo").unwrap().is_empty());
+    }
+    #[test]
     fn weighted_by_words_normalized_and_reused_only_for_exact_audio() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let mut run = fixture(root);
         let change = |index, text: &str| Edit {
+            mark: None,
             run: run.id.clone(),
             index,
             previous: None,
@@ -354,6 +490,7 @@ mod tests {
         let root = tmp.path();
         let run = fixture(root);
         let change = |previous, text: Option<&str>, training| Edit {
+            mark: None,
             run: run.id.clone(),
             index: 0,
             previous,
@@ -371,7 +508,10 @@ mod tests {
             .totals
             .is_none());
         assert!(load(root, "demo").unwrap().is_empty());
-        assert_eq!(read(root, "demo", &run.id).unwrap().rows[0].choice, Some(1));
+        assert_eq!(
+            read(root, "demo", &run.id).unwrap().rows[0].choice,
+            Some(Choice::Model(1))
+        );
         fs::write(file(root, "demo").unwrap(), b"{").unwrap();
         assert!(edit(root, "demo", change(None, Some("Потеря"), true)).is_err());
         assert_eq!(fs::read(file(root, "demo").unwrap()).unwrap(), b"{");
