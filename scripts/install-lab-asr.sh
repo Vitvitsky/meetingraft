@@ -5,12 +5,12 @@ umask 077
 here="$(cd "$(dirname "$0")/../tools/lab-asr" && pwd)"
 root="${MEETINGRAFT_DATA_DIR:-$HOME/Library/Application Support/meetingraft}/lab-engines"
 case "${1:-}" in
-  tinyasr)
+  tinyasr|tinyasr-windows)
     url=https://huggingface.co/TelegramMessenger/TinyASR/resolve/fd84d0d9d53869464859e521b7e783ddae89f056/models
     echo 'Устанавливается отдельная программа TinyASR с весами GPLv3.'
     ;;
   gigaam-v4) url=https://huggingface.co/ai-sage/GigaAM-v4/resolve/180301a192bb45bc2b2ca122e0d4aab24ffe7a96 ;;
-  *) echo "Использование: $0 tinyasr|gigaam-v4" >&2; exit 2 ;;
+  *) echo "Использование: $0 tinyasr|tinyasr-windows|gigaam-v4" >&2; exit 2 ;;
 esac
 mkdir -p "$root"
 dest="$root/$1"
@@ -19,15 +19,21 @@ work=$(mktemp -d "$root/.install.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/engine"
 cd "$work/engine"
-while read -r hash file; do
-  if [[ -n "${ASR_CACHE:-}" && -f "$ASR_CACHE/$file" ]]; then
-    cp "$ASR_CACHE/$file" "$file"
-  else
-    curl -fsSL --retry 3 "$url/$file" -o "$file"
-  fi
-done < "$here/$1.sha256"
-shasum -a 256 -c "$here/$1.sha256"
-if [[ "$1" == tinyasr ]]; then
+if [[ "$1" == tinyasr-windows ]]; then
+  base="$root/tinyasr"
+  [[ -f "$base/protocol-v1" && ! -L "$base" ]] || { echo "Сначала установите tinyasr" >&2; exit 1; }
+  ln "$base/model.tzf" "$base/vad.onnx" .
+else
+  while read -r hash file; do
+    if [[ -n "${ASR_CACHE:-}" && -f "$ASR_CACHE/$file" ]]; then
+      cp "$ASR_CACHE/$file" "$file"
+    else
+      curl -fsSL --retry 3 "$url/$file" -o "$file"
+    fi
+  done < "$here/$1.sha256"
+  shasum -a 256 -c "$here/$1.sha256"
+fi
+if [[ "$1" == tinyasr* ]]; then
   rev=8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0
   src="$work/src"
   git init -q "$src"
@@ -39,6 +45,13 @@ if [[ "$1" == tinyasr ]]; then
   cp "$here/tinyasr_cli.rs" "$src/src/main.rs"
   CARGO_TARGET_DIR="$src/target" cargo build --manifest-path "$src/Cargo.toml" --offline --release
   cp "$src/target/release/tinyasr" "$src/LICENSE" "$src/LICENSE-EXCEPTION.md" .
+  if [[ "$1" == tinyasr-windows ]]; then
+    ./tinyasr --words </dev/null | grep -qx READY
+    mv tinyasr "$base/tinyasr-words"
+    echo "Поддержка окон установлена"
+    exit 0
+  fi
+  ln tinyasr tinyasr-words
   gzip -dc en-ru-uk.tzf.gz >model.tzf
   gzip -dc silero_vad.onnx.gz >vad.onnx
   rm -- *.gz
