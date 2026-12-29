@@ -78,13 +78,17 @@ type Run = Review & {
   elapsed: number[];
   timings?: {
     load_ms: number;
+    window_audio_ms?: number;
+    outside?: number;
     clip_us: number[];
     first_ms: (number | null)[];
   }[];
   rows: Row[];
 };
 const engines = new Map([
-  ["tinyasr", "TinyASR"],
+  ["tinyasr", "TinyASR · по паузам"],
+  ["tinyasr-15s", "TinyASR · окна 15 с"],
+  ["tinyasr-30s", "TinyASR · окна 30 с"],
   ["tinyasr-live", "TinyASR · поток"],
   ["gigaam-v4", "GigaAM v4"],
   ["gigaam-v4-live", "GigaAM v4 · поток"],
@@ -105,6 +109,7 @@ const name = (m: string) => {
 function Performance({ run, review }: { run: Run; review: Review }) {
   const audioMs = run.rows.reduce((sum, r) => sum + r.end - r.start, 0);
   if (!run.timings?.length) return null;
+  const baseline = run.models.indexOf("tinyasr");
   return (
     <>
       <div className="lab-speed">
@@ -147,7 +152,12 @@ function Performance({ run, review }: { run: Run; review: Review }) {
                   <td>{ms(0.5)}</td>
                   <td>{ms(0.95)}</td>
                   <td>
-                    {total ? ((audioMs * 1000) / total).toFixed(2) + "×" : "—"}
+                    {total
+                      ? (
+                          ((t.window_audio_ms || audioMs) * 1000) /
+                          total
+                        ).toFixed(2) + "×"
+                      : "—"}
                   </td>
                   <td>
                     {first.length
@@ -162,10 +172,39 @@ function Performance({ run, review }: { run: Run; review: Review }) {
           </tbody>
         </table>
       </div>
+      {run.timings.map((t, i) =>
+        t.window_audio_ms ? (
+          <small key={run.models[i]}>
+            <strong>{name(run.models[i])}</strong> · {t.clip_us.length} окон ·
+            слов вне реплик {t.outside}
+            {baseline >= 0 && (
+              <>
+                {" "}
+                · появились ответы{" "}
+                {
+                  run.rows.filter(
+                    (r) => !r.texts[baseline].trim() && r.texts[i].trim(),
+                  ).length
+                }{" "}
+                · исчезли{" "}
+                {
+                  run.rows.filter(
+                    (r) => r.texts[baseline].trim() && !r.texts[i].trim(),
+                  ).length
+                }{" "}
+                относительно нарезки по паузам
+              </>
+            )}
+          </small>
+        ) : null,
+      )}
       <details>
         <summary>Как читать время и скорость</summary>
         <small>
-          WER учитывает только проверенные реплики. «С текстом» показывает число
+          Для окон время указано за окно, для нарезки по паузам — за реплику.
+          Скорость учитывает фактически обработанный звук, включая паузы внутри
+          окон. Слова за границами исходных реплик исключены из сравнения. WER
+          учитывает только проверенные реплики. «С текстом» показывает число
           непустых ответов из всех фрагментов, включая возможный шум. Время
           измерено на всех фрагментах. Загрузка включает запуск движка. Медиана
           и P95 показывают, за сколько обработаны 50% и 95% готовых фрагментов,
@@ -199,7 +238,7 @@ function Results({
   );
   const [saving, wait] = useState(false);
   const [error, fail] = useState("");
-  const [only, filter] = useState(false);
+  const [mode, filter] = useState("all");
   const [summary, view] = useState(false);
   const [confirm, ask] = useState(false);
   const row = rows[index];
@@ -246,7 +285,33 @@ function Results({
   const differences = rows
     .map((r, i) => (new Set(r.texts).size > 1 ? i : -1))
     .filter((i) => i >= 0);
-  const visible = only ? differences : rows.map((_, i) => i);
+  const all = rows.map((_, i) => i);
+  const omissions = run.models.map((_, m) =>
+    all.filter((i) => !rows[i].texts[m].trim()),
+  );
+  const missed = all.filter((i) => rows[i].texts.some((text) => !text.trim()));
+  const options = [
+    { value: "all", label: "Все реплики", items: all },
+    { value: "missing", label: "Есть пропуск", items: missed },
+    ...run.models.map((m, i) => ({
+      value: String(i),
+      label: name(m),
+      items: omissions[i],
+    })),
+  ];
+  const only = mode === "diff";
+  const visible = only
+    ? differences
+    : options.find((o) => o.value === mode)!.items;
+  function changeFilter(value: string) {
+    const next =
+      value === "diff"
+        ? differences
+        : options.find((o) => o.value === value)!.items;
+    if (!next.length) return;
+    filter(value);
+    if (!next.includes(index)) step(next[0]);
+  }
   const pos = visible.indexOf(index);
   const count = rows.filter((r) => r.choice !== null).length;
   const args = { id: run.meeting, run: run.id };
@@ -467,13 +532,35 @@ function Results({
                 type="checkbox"
                 checked={only}
                 disabled={locked || !differences.length}
-                onChange={(e) => {
-                  filter(e.target.checked);
-                  if (e.target.checked && !differences.includes(index))
-                    step(differences[0]);
-                }}
+                onChange={(e) =>
+                  changeFilter(e.target.checked ? "diff" : "all")
+                }
               />{" "}
               Только различия · {differences.length}
+            </label>
+            <label>
+              Пропущенные реплики{" "}
+              <select
+                aria-label="Пропущенные реплики"
+                value={mode}
+                disabled={locked}
+                onChange={(e) => changeFilter(e.target.value)}
+              >
+                {only && (
+                  <option value="diff" disabled>
+                    Только различия
+                  </option>
+                )}
+                {options.map((o) => (
+                  <option
+                    disabled={!o.items.length}
+                    key={o.value}
+                    value={o.value}
+                  >
+                    {o.label} · {o.items.length}
+                  </option>
+                ))}
+              </select>
             </label>
           </div>
           <div className="lab-flex lab-player">
@@ -534,7 +621,7 @@ function Results({
                       variant="quiet"
                       disabled={saving}
                       onClick={() => {
-                        filter(false);
+                        filter("all");
                         step(
                           pending >= 0
                             ? pending
@@ -681,7 +768,7 @@ function Results({
             <Button
               disabled={locked || count === rows.length}
               onClick={() => {
-                filter(false);
+                filter("all");
                 const next = rows.findIndex(
                   (r, i) => i > index && r.choice === null,
                 );
@@ -958,6 +1045,18 @@ export function Lab({
                   <option value="es">Español</option>
                 </select>
               </div>
+              {catalog.models.includes("tinyasr-30s") &&
+                catalog.models.includes("tinyasr-15s") &&
+                catalog.models.includes("tinyasr") && (
+                  <Button
+                    disabled={busy || language === "es"}
+                    onClick={() =>
+                      pick(["tinyasr", "tinyasr-15s", "tinyasr-30s"])
+                    }
+                  >
+                    Сравнить нарезку TinyASR
+                  </Button>
+                )}
               <div className="lab-choices">
                 {catalog.models.map((m) => (
                   <button
@@ -987,9 +1086,10 @@ export function Lab({
                 ))}
               </div>
               <p>
-                Обе дорожки делятся на фрагменты по паузам. Все модели получают
-                одинаковый звук. Результаты и выборы хранятся рядом с записью и
-                удаляются вместе с аудио.
+                Реплики выделяются по паузам отдельно на каждой дорожке. В окнах
+                TinyASR слышит и промежутки между ними. Слово попадает в реплику
+                по середине его временного интервала. Пустой ответ считается
+                пропуском, даже если на фрагменте был шум.
               </p>
               <details>
                 <summary>Локальные движки TinyASR и GigaAM v4</summary>
@@ -1000,6 +1100,10 @@ export function Lab({
                 </small>
                 <p>
                   <code>bash scripts/install-lab-asr.sh tinyasr</code> · GPLv3
+                </p>
+                <p>
+                  Для обновления старой установки TinyASR выполните{" "}
+                  <code>bash scripts/install-lab-asr.sh tinyasr-windows</code>.
                 </p>
                 <p>
                   <code>bash scripts/install-lab-asr.sh gigaam-v4</code> · MIT

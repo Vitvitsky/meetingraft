@@ -1,5 +1,6 @@
 mod external;
 pub(crate) mod reference;
+mod windows;
 use domain::{AudioChannel, LanguagePolicy, SpeechLanguage};
 use meetingraft_bench::segmentation::{from_speech_padded, samples, Piece};
 use serde::{Deserialize, Serialize};
@@ -57,6 +58,10 @@ struct Row {
 #[derive(Serialize, Deserialize, Default)]
 struct Timing {
     load_ms: u64,
+    #[serde(default)]
+    window_audio_ms: u64,
+    #[serde(default)]
+    outside: usize,
     clip_us: Vec<u64>,
     first_ms: Vec<Option<u64>>,
 }
@@ -142,8 +147,14 @@ fn read(root: &Path, id: &str, run: &str) -> Result<Run, String> {
         || data.elapsed.len() != data.models.len()
         || (!data.timings.is_empty()
             && (data.timings.len() != data.models.len()
-                || data.timings.iter().any(|t| {
-                    t.clip_us.len() != data.rows.len() || t.first_ms.len() != data.rows.len()
+                || data.timings.iter().zip(&data.models).any(|(t, m)| {
+                    if windows::width(m).is_some() {
+                        t.window_audio_ms == 0 || t.clip_us.is_empty() || !t.first_ms.is_empty()
+                    } else {
+                        t.window_audio_ms != 0
+                            || t.clip_us.len() != data.rows.len()
+                            || t.first_ms.len() != data.rows.len()
+                    }
                 })))
         || data.rows.iter().any(|r| {
             r.texts.len() != data.models.len()
@@ -366,7 +377,13 @@ impl Lab {
         }
         directory(root, &id)?;
         let clips = clips(&db, &id, self, preview)?;
-        drop(db);
+        let mut plans = vec![];
+        for model in &ids {
+            plans.push(match windows::width(model) {
+                Some(width) => windows::plan(&db, &id, &clips, width, preview)?,
+                None => vec![],
+            });
+        }
 
         let mut rows: Vec<_> = clips
             .iter()
@@ -380,11 +397,38 @@ impl Lab {
             .collect();
         let mut elapsed = vec![];
         let mut timings = vec![];
-        self.0.lock().unwrap().total = clips.len() * ids.len();
-        for model in &ids {
+        self.0.lock().unwrap().total = plans
+            .iter()
+            .map(|plan| {
+                if plan.is_empty() {
+                    clips.len()
+                } else {
+                    plan.len()
+                }
+            })
+            .sum();
+        for (model, plan) in ids.iter().zip(plans) {
             self.check()?;
             self.0.lock().unwrap().model = model.clone();
             let start = Instant::now();
+            if !plan.is_empty() {
+                let worker = external::Worker::open(root, model, &language, self)?;
+                let mut timing = Timing {
+                    load_ms: start.elapsed().as_millis() as u64,
+                    ..Default::default()
+                };
+                for row in &mut rows {
+                    row.texts.push(String::new());
+                }
+                for window in plan {
+                    self.check()?;
+                    window.decode(&worker, self, &db, &id, &mut rows, &mut timing)?;
+                    self.0.lock().unwrap().done += 1;
+                }
+                timings.push(timing);
+                elapsed.push(start.elapsed().as_millis() as u64);
+                continue;
+            }
             enum Decoder {
                 Native(Box<dyn BatchTranscriber>),
                 Process(external::Worker),
@@ -622,6 +666,19 @@ mod tests {
             assert_eq!(parts.len(), 2);
             assert_eq!((parts[0].start, parts[0].end), (28650, 31350));
             assert_eq!(parts[1].start, 62650);
+            for (width, count) in [(15000, 5), (30000, 3)] {
+                let plan = windows::plan(&db, "demo", &parts, width, preview).unwrap();
+                assert_eq!(plan.len(), count);
+                assert_eq!(plan.first().unwrap().start, 0);
+                assert_eq!(
+                    plan.last().unwrap().end,
+                    if preview { parts[1].end } else { 66000 }
+                );
+                for pair in plan.windows(2) {
+                    assert_eq!(pair[0].end - pair[0].start, width);
+                    assert_eq!(pair[0].end, pair[1].start);
+                }
+            }
         }
     }
 
@@ -736,6 +793,10 @@ mod tests {
             }
             if external::MODELS.contains(&model.as_str()) {
                 let worker = external::Worker::open(&root, model, "ru", &lab).unwrap();
+                if windows::width(model).is_some() {
+                    assert_eq!(worker.request(&lab, &vec![0; 80000]).unwrap(), "WORDS");
+                    continue;
+                }
                 assert_eq!(
                     worker.transcribe(&lab, &vec![0; 80000]).unwrap(),
                     (String::new(), None),

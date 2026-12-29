@@ -56,11 +56,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let mut lang = String::from("ru");
     let mut live = false;
+    let mut timed = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--language" => lang = args.next().ok_or("Нет кода языка")?,
             "--stream" => live = true,
-            _ => return Err("Параметры: --language ru|en [--stream]".into()),
+            "--words" => timed = true,
+            _ => return Err("Параметры: --language ru|en [--stream] [--words]".into()),
         }
     }
     let mut input = io::stdin().lock();
@@ -88,6 +90,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|p| i16::from_le_bytes([p[0], p[1]]) as f32 / 32768.)
             .collect::<Vec<_>>();
         let (first, words) = recognize(&models, &lang, &pcm, live)?;
+        if timed {
+            // Отдельные поля TSV: середина слова в мс, признак склейки и текст.
+            let mut line = String::from("WORDS");
+            for w in words {
+                let ms = (((w.start + w.end) * 500.0) as usize).min((pcm.len() - 1) / 16);
+                let text = w.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !text.is_empty() {
+                    line.push_str(&format!("\t{ms}\t{}\t{text}", u8::from(w.join)));
+                }
+            }
+            println!("{line}");
+            io::stdout().flush()?;
+            continue;
+        }
         let mut text = String::new();
         for w in words {
             if !w.join && !text.is_empty() {

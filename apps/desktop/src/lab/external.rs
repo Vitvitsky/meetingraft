@@ -9,26 +9,39 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) const MODELS: [&str; 4] = ["tinyasr", "tinyasr-live", "gigaam-v4", "gigaam-v4-live"];
+pub(super) const MODELS: [&str; 6] = [
+    "tinyasr",
+    "tinyasr-15s",
+    "tinyasr-30s",
+    "tinyasr-live",
+    "gigaam-v4",
+    "gigaam-v4-live",
+];
 
 fn command(root: &Path, model: &str) -> Option<Command> {
     if !MODELS.contains(&model) {
         return None;
     }
-    let base = model.strip_suffix("-live").unwrap_or(model);
+    let windows = super::windows::width(model).is_some();
+    let base = if windows {
+        "tinyasr"
+    } else {
+        model.strip_suffix("-live").unwrap_or(model)
+    };
     let home = root.join("lab-engines");
     let dir = home.join(base);
     if home.is_symlink() || dir.is_symlink() || !dir.join("protocol-v1").is_file() {
         return None;
     }
     let mut cmd = if base == "tinyasr" {
-        for name in ["tinyasr", "model.tzf", "vad.onnx"] {
+        let exe = if windows { "tinyasr-words" } else { base };
+        for name in [exe, "model.tzf", "vad.onnx"] {
             let path = dir.join(name);
             if path.is_symlink() || !path.is_file() {
                 return None;
             }
         }
-        Command::new(dir.join(base))
+        Command::new(dir.join(exe))
     } else {
         for name in [
             "env/bin/python",
@@ -54,6 +67,9 @@ fn command(root: &Path, model: &str) -> Option<Command> {
         .env("HOME", &dir)
         .env("PATH", "/usr/bin:/bin")
         .env("LC_CTYPE", "UTF-8");
+    if windows {
+        cmd.arg("--words");
+    }
     if model.ends_with("-live") {
         cmd.arg("--stream");
     }
@@ -163,16 +179,19 @@ impl Worker {
             }
         }
     }
+    pub(super) fn request(&self, lab: &Lab, pcm: &[i16]) -> Result<String, String> {
+        if pcm.is_empty() || pcm.len() > 30 * RATE as usize {
+            return Err(super::AUDIO.into());
+        }
+        self.send.send(wav(pcm)).map_err(|_| self.failure())?;
+        self.wait(lab)
+    }
     pub(super) fn transcribe(
         &self,
         lab: &Lab,
         pcm: &[i16],
     ) -> Result<(String, Option<u64>), String> {
-        if pcm.is_empty() || pcm.len() > 30 * RATE as usize {
-            return Err(super::AUDIO.into());
-        }
-        self.send.send(wav(pcm)).map_err(|_| self.failure())?;
-        let line = self.wait(lab)?;
+        let line = self.request(lab, pcm)?;
         let (ms, text) = line.split_once('\t').ok_or_else(|| self.failure())?;
         let first = ms.parse::<u64>().map_err(|_| self.failure())?;
         if first > pcm.len() as u64 / 16 || (first > 0 && !self.model.ends_with("-live")) {

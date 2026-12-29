@@ -602,7 +602,7 @@ test("Лаборатория · сравнение, отмена, голосов
         channel: "system",
         start: 8000,
         end: 11700,
-        texts: ["Да, проверим.", "Да, проверим.", "Да, проверим."],
+        texts: ["", "Да, проверим.", "Да, проверим."],
         choice: null as number | null,
       },
     ];
@@ -651,7 +651,14 @@ test("Лаборатория · сравнение, отмена, голосов
                 return null;
               case "lab_catalog":
                 return {
-                  models: [...models, "gigaam", "gigaam-v4"],
+                  models: [
+                    ...models,
+                    "gigaam",
+                    "gigaam-v4",
+                    "tinyasr",
+                    "tinyasr-15s",
+                    "tinyasr-30s",
+                  ],
                   references: JSON.parse(
                     sessionStorage.getItem("examples") ?? "[]",
                   ),
@@ -760,6 +767,14 @@ test("Лаборатория · сравнение, отмена, голосов
   });
   await page.goto("/");
   await page.getByText("Лаборатория", { exact: true }).click();
+  await page.getByText("Сравнить нарезку TinyASR").click();
+  for (const name of [/окна 15 с/, /окна 30 с/, /по паузам/])
+    await expect(page.getByRole("button", { name })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  await page.reload();
+  await page.getByText("Лаборатория", { exact: true }).click();
   await page.getByLabel("Язык записи").selectOption("en");
   await expect(page.getByRole("button", { name: /GigaAM v3/ })).toBeDisabled();
   await page.getByRole("button", { name: /TinyASR · поток/ }).click();
@@ -786,7 +801,7 @@ test("Лаборатория · сравнение, отмена, голосов
   const speed = page.getByRole("table", { name: "Сравнение распознавания" });
   await expect(speed.getByText("900 мс (1/2)")).toBeVisible();
   await expect(speed.getByText("17.87×")).toHaveCount(3);
-  await expect(speed.getByText("2/2", { exact: true })).toHaveCount(3);
+  await expect(speed.getByText("2/2", { exact: true })).toHaveCount(2);
   await expect(speed.getByText("120 мс")).toHaveCount(3);
   await expect(speed.getByText("350 мс")).toHaveCount(3);
   await page.getByText("Создать эталон").click();
@@ -823,6 +838,10 @@ test("Лаборатория · сравнение, отмена, голосов
   await page.getByRole("button", { name: "Тёмная" }).click();
   await page.setViewportSize({ width: 740, height: 540 });
   await page.getByLabel(/Только различия/).check();
+  await expect(page.getByLabel("Следующая реплика")).toBeEnabled();
+  await page.getByLabel("Пропущенные реплики").selectOption("0");
+  await expect(page.getByLabel(/Только различия/)).not.toBeChecked();
+  await expect(page.getByLabel("Реплика", { exact: true })).toHaveValue("1");
   await expect(page.getByLabel("Следующая реплика")).toBeDisabled();
   expect(
     await page

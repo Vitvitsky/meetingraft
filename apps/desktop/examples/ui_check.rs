@@ -130,6 +130,31 @@ fn check(window: &WebviewWindow) -> Result<(), String> {
                 return Err("Не удалось открыть список моделей Лаборатории".into());
             }
             println!("Лаборатория открыта, модели доступны");
+            if std::env::var_os("MEETINGRAFT_CHECK_WINDOWS").is_some() {
+                let open = r#"[...document.querySelectorAll('.lab-history')].find(b=>b.textContent.includes('окна 15 с') && b.textContent.includes('окна 30 с'))?.click();true"#;
+                evaluate(window, open)?;
+                let ready = r#"!!document.querySelector('.lab select[aria-label="Пропущенные реплики"]') && document.querySelectorAll('.lab-speed tbody tr').length>=2"#;
+                for _ in 0..50 {
+                    if evaluate(window, ready)? == "true" {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+                if evaluate(window, ready)? != "true" {
+                    return Err("Нет сравнения окон с фильтром пропусков".into());
+                }
+                println!("Сравнение окон и фильтр пропусков доступны");
+                evaluate(
+                    window,
+                    r#"[...document.querySelectorAll('.lab button')].find(b=>b.textContent.includes('К прогонам')).click();true"#,
+                )?;
+                for _ in 0..50 {
+                    if evaluate(window, "!!document.querySelector('.lab-browse')")? == "true" {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+            }
             evaluate(window, "document.querySelector('.lab-browse').click();true")?;
             let ready = "!!document.querySelector('.dataset .dataset-bar')";
             for _ in 0..50 {
