@@ -99,7 +99,7 @@ export function Summaries({
   function generate() {
     void run(generating, async () => {
       const request = ticket.current;
-      const key = daily ? crypto.randomUUID() : "";
+      const key = !item?.letter ? crypto.randomUUID() : "";
       setJob(key);
       setCalls(0);
       const input = { ...source, request: key };
@@ -210,7 +210,9 @@ export function Summaries({
               <span>
                 {daily
                   ? "Сервер получит текст выбранных реплик и результаты отбора в нескольких запросах для двух проходов. В тексте могут быть имена."
-                  : `Сервер получит весь текст, включая имена участников, и инструкции шаблона «${item?.name}».`}{" "}
+                  : !item?.letter
+                    ? "Сервер получит пронумерованные реплики и инструкции шаблона. Текст может содержать имена. Для проверки источников может потребоваться несколько запросов."
+                    : `Сервер получит весь текст, включая имена участников, и инструкции шаблона «${item?.name}».`}{" "}
                 Аудио останется на Маке.
               </span>
               {network.url.startsWith("http://") && (
@@ -219,7 +221,9 @@ export function Summaries({
               <div className="summary-actions">
                 <Button onClick={() => ask(undefined)}>Отмена</Button>
                 <Button variant="primary" onClick={generate}>
-                  {daily ? "Подтвердить генерацию" : "Передать один раз"}
+                  {!item?.letter
+                    ? "Подтвердить генерацию"
+                    : "Передать один раз"}
                 </Button>
               </div>
             </div>
@@ -327,7 +331,7 @@ export function Summaries({
                       onChange={(e) => setDraft(e.target.value)}
                     />
                   </label>
-                  {daily && audio && (
+                  {!item?.letter && audio && draft.includes(" · #") && (
                     <details>
                       <summary>Послушать источники</summary>
                       <div className="summary-preview">
@@ -336,6 +340,8 @@ export function Summaries({
                     </details>
                   )}
                   <small>
+                    {!item?.letter &&
+                      "Сохраните ссылки в начале каждого пункта. Сверьте вывод с репликами. "}
                     Проверьте факты, имена и сроки перед сохранением.
                   </small>
                   <div className="summary-actions">
@@ -433,6 +439,12 @@ export function Summaries({
                         )}
                       </div>
                     </div>
+                    {!item.letter && (
+                      <small>
+                        Каждый пункт получит ссылки на исходные реплики с
+                        таймкодами.
+                      </small>
+                    )}
                     {!item.letter && selected !== "builtin.daily" && (
                       <label className="daily-option">
                         <input
@@ -516,7 +528,7 @@ export function Summaries({
             <div role="status" className="summary-pending">
               <Sparkles />
               <strong>{busy}</strong>
-              {daily && calls > 0 && (
+              {!item?.letter && calls > 0 && (
                 <span>
                   {selected === "builtin.daily"
                     ? (calls % 2 ? "Отбор реплик" : "Проверка полноты") +
@@ -528,7 +540,7 @@ export function Summaries({
               <small>
                 {daily &&
                   "Два прохода по спикерам могут занять несколько минут. "}
-                {daily
+                {!item?.letter
                   ? "При остановке текущий запрос может завершиться. Следующие запросы не начнутся."
                   : "Можно закрыть окно. Модель продолжит работу, результат не сохранится."}
               </small>

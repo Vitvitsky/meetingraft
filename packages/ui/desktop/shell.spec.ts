@@ -1450,13 +1450,13 @@ test("Итоги, письмо и собственный шаблон в биб�
                   return "## Вы · подтверждённые реплики\n- [01:02 · #3] Планы — Готовлю отчёт\n- [01:08 · #4] Проверить — Контекст";
                 }
                 return args.source.template === "custom"
-                  ? "Черновик итогов"
+                  ? "## Решения\n- [01:02 · #3] [01:12 · #5] Черновик итогов"
                   : "Тема письма";
               case "summary_save":
                 docs.push({
                   title: "Документ",
                   artifact: "new" + docs.length,
-                  playback: args.source.template === "builtin.daily" ? 2 : null,
+                  playback: args.body.includes(" · #") ? 2 : null,
                   body: args.body,
                 });
                 return "new" + (docs.length - 1);
@@ -1480,10 +1480,16 @@ test("Итоги, письмо и собственный шаблон в биб�
   await page.screenshot({ path: info.outputPath("summary-light.png") });
   await button("Составить итоги").click();
   const body = page.getByLabel("Текст документа");
-  await expect(body).toHaveValue("Черновик итогов");
-  await body.fill("Проверенные итоги");
+  await expect(body).toHaveValue(/Черновик итогов/);
+  await page.getByText("Послушать источники").click();
+  await button("Реплика 01:12").click();
+  await expect(button("Реплика 01:12")).toHaveAttribute("aria-pressed", "true");
+  await body.fill("## Решения\n- [01:02 · #3] [01:12 · #5] Проверенные итоги");
   await button("Сохранить во встрече").click();
-  await expect(page.locator("article")).toHaveText("Проверенные итоги");
+  await expect(page.locator("article")).toContainText("Проверенные итоги");
+  await expect(page.locator("article .daily-link")).toHaveCount(2);
+  await button("Реплика 01:02").click();
+  await expect(button("Реплика 01:02")).toHaveAttribute("aria-pressed", "true");
   await page.getByLabel("Материал встречи").selectOption("0");
   await button("Тёмная").click();
   await page.setViewportSize({ width: 740, height: 510 });
@@ -1689,7 +1695,7 @@ test("Итоги · изменения, версия источника, ауд�
                       channel: "system",
                     })),
                   },
-                  cited: version === 6 ? 1 : null,
+                  references: version === 6 ? [1, 2] : [],
                   matches: [1],
                 };
               }
@@ -1740,8 +1746,9 @@ test("Итоги · изменения, версия источника, ауд�
   await expect(panel.getByText("До встречи")).toHaveCount(0);
   await panel.getByText("К сравнению").click();
   await panel.getByRole("button", { name: /К репликам v6 .*отчёта/ }).click();
-  await expect(panel.getByText("Ссылка из итогов")).toBeVisible();
-  await expect(panel.getByText(/Аудио недоступно/)).toBeVisible();
+  await expect(panel.getByText("Ссылки из итогов · 2")).toBeVisible();
+  await expect(panel.getByText("До встречи")).toHaveCount(0);
+  await expect(panel.getByText(/Аудио недоступно/)).toHaveCount(2);
   await panel.getByLabel("Ранняя версия").selectOption("b5");
   await panel.getByRole("button", { name: /К репликам v5 .*отчёта/ }).click();
   await expect(

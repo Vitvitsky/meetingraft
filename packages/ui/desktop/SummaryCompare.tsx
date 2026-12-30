@@ -22,7 +22,7 @@ type Cell = {
 type Pair = { before: Cell | null; after: Cell | null; changed: boolean };
 type Point = { doc: Brief; cell: Cell };
 type Sources = {
-  cited: number | null;
+  references: number[];
   matches: number[];
   editor: {
     version: number;
@@ -89,8 +89,9 @@ function SourceList({
   }, [context, query, result]);
   const source = result?.editor;
   const lookup = new Map(source?.rows.map((r) => [r.index, r]));
-  const candidates =
-    result?.cited != null ? [result.cited] : (result?.matches ?? []);
+  const candidates = result?.references.length
+    ? result.references
+    : (result?.matches ?? []);
   const all = context != null || !candidates.length;
   const rows = query.trim()
     ? source?.rows.filter((r) =>
@@ -131,13 +132,15 @@ function SourceList({
                 ? "Результаты поиска"
                 : context != null
                   ? "Вся расшифровка"
-                  : result?.cited != null
-                    ? "Ссылка из итогов"
+                  : result?.references.length
+                    ? result.references.length === 1
+                      ? "Ссылка из итогов"
+                      : "Ссылки из итогов · " + result.references.length
                     : candidates.length
                       ? "Возможные источники"
                       : "Совпадений нет · вся расшифровка"}
             </strong>
-            {result?.cited == null && !all && !query.trim() && (
+            {!result?.references.length && !all && !query.trim() && (
               <small>По совпадению слов · проверьте по аудио</small>
             )}
             {context != null && (
@@ -148,7 +151,7 @@ function SourceList({
                   jump(undefined);
                 }}
               >
-                К совпадениям
+                {result?.references.length ? "К источникам" : "К совпадениям"}
               </Button>
             )}
           </div>

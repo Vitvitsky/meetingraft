@@ -192,3 +192,11 @@
   font-size: 13px;
   min-width: 76px;
 }
+.source-times {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.daily-point .daily-link[aria-pressed="true"] {
+  color: var(--bg);
+}
