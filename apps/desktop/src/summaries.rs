@@ -1,4 +1,5 @@
 mod daily;
+pub(crate) mod evidence;
 use crate::models::root;
 use domain::{body_fingerprint, Artifact, ArtifactKind};
 use model_settings::Settings;
@@ -172,16 +173,21 @@ pub(crate) fn draft(
     mut complete: impl FnMut(&str, &str) -> Result<String, String>,
 ) -> Result<String, String> {
     let (tpl, text) = input(dir, s)?;
-    if !tpl.letter && (tpl.id == "builtin.daily" || s.selection.tasks) {
+    if !tpl.letter {
         use std::sync::atomic::Ordering;
         let job = register(&s.request)?;
-        return daily::generate(dir, s, &tpl, |system, user| {
+        let run = |system: &str, user: &str| {
             if job.cancelled.load(Ordering::Acquire) {
                 return Err("Подготовка остановлена".into());
             }
             job.calls.fetch_add(1, Ordering::Release);
             complete(system, user)
-        });
+        };
+        return if tpl.id == "builtin.daily" || s.selection.tasks {
+            daily::generate(dir, s, &tpl, run)
+        } else {
+            evidence::generate(dir, s, &tpl, run)
+        };
     }
     let (system, user) = document_prompts(&text, &tpl.instructions, tpl.letter);
     complete(&system, &user)
@@ -247,6 +253,15 @@ fn save(dir: &Path, s: Source, body: String) -> Result<String, String> {
     let (tpl, _) = input(dir, &s)?;
     if body.trim().is_empty() {
         return Err("Пустой документ".into());
+    }
+    if !tpl.letter {
+        let rows = AudioManifestStore::open(dir)
+            .map_err(|_| DB)?
+            .list_final_segments(&s.id, s.version)
+            .map_err(|_| DB)?;
+        if !rows.is_empty() || body.contains(" · #") {
+            evidence::validate(&body, &rows, &s)?;
+        }
     }
     let id = Uuid::new_v4().to_string();
     let artifact = Artifact {
@@ -339,6 +354,41 @@ mod tests {
     }
 
     #[test]
+    fn cited_draft_roundtrip_protects_edited_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut s = fixture(root, "Сверить метрики");
+        s.request = "links-test".into();
+        assert!(draft(root, &s, |_, _| panic!("нет сегментов")).is_err());
+        let rows = postcall::merge_channels(
+            vec![],
+            vec![
+                domain::TranscriptSegment::new(0, 1000, "Тестовый запуск"),
+                domain::TranscriptSegment::new(60000, 62000, "Проверить метрики"),
+            ],
+        );
+        AudioManifestStore::open(root)
+            .unwrap()
+            .replace_final_segments("a", 2, &rows)
+            .unwrap();
+        let out=draft(root,&s,|_,_|Ok(r#"[{"section":"Планы","text":"Сверить метрики","sources":[[0,"тестовый запуск"],[1,"проверить метрики"]]}]"#.into())).unwrap();
+        assert!(save(root, s.clone(), out.replace("#1", "#9")).is_err());
+        assert!(save(root, s.clone(), out.replace("01:00", "00:00")).is_err());
+        let key = save(root, s.clone(), out).unwrap();
+        let snap = storage::LibrarySnapshot::open(root).unwrap();
+        let detail = crate::read_detail(&snap, "a").unwrap();
+        assert!(detail
+            .documents
+            .iter()
+            .any(|d| d.artifact.as_ref() == Some(&key) && d.playback == Some(2)));
+        s.template = "builtin.follow_up".into();
+        assert_eq!(
+            draft(root, &s, |_, _| Ok("Письмо".into())).unwrap(),
+            "Письмо"
+        );
+    }
+
+    #[test]
     fn protected_and_custom_templates() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
@@ -417,7 +467,22 @@ mod tests {
     fn local_sample() {
         let dir = tempfile::tempdir().unwrap();
         let sample = std::env::var("RAFT_SAMPLE").unwrap();
-        let mut s = fixture(dir.path(), &fs::read_to_string(&sample).unwrap());
+        let body = fs::read_to_string(&sample).unwrap();
+        let mut s = fixture(dir.path(), &body);
+        let rows = postcall::merge_channels(
+            vec![],
+            body.lines()
+                .enumerate()
+                .map(|(i, line)| {
+                    let start = i as u64 * 1000;
+                    domain::TranscriptSegment::new(start, start + 1000, line)
+                })
+                .collect(),
+        );
+        AudioManifestStore::open(dir.path())
+            .unwrap()
+            .replace_final_segments("a", 2, &rows)
+            .unwrap();
         Settings {
             profiles: vec![model_settings::Profile {
                 id: "local".into(),

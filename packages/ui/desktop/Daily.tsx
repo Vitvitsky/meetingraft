@@ -123,9 +123,7 @@ export function CitedText({
 }) {
   const player = useSegmentPlayer(id);
   function entry(line: string, i: number) {
-    const match = line.match(
-      /^- \[(\d+:\d\d) · #(\d+)\] (Сделано|Планы|Блокеры|Проверить) — (.+)$/,
-    );
+    const match = line.trim().match(/^- ((?:\[\d+:\d\d · #\d+\] )+)(.+)$/);
     if (!match)
       return (
         <div key={i}>
@@ -133,22 +131,31 @@ export function CitedText({
           {"\n"}
         </div>
       );
-    const [, time, reference, label, quote] = match;
-    const index = Number(reference);
+    const refs = Array.from(match[1].matchAll(/\[(\d+:\d\d) · #(\d+)\]/g));
+    const daily = match[2].match(/^(Сделано|Планы|Блокеры|Проверить) — (.+)$/);
     return (
       <div key={i} className="daily-point">
-        <button
-          type="button"
-          className="daily-link"
-          aria-label={"Реплика " + time}
-          aria-pressed={player.playing === index}
-          onClick={() => player.play(version, index)}
-        >
-          {player.playing === index ? "■" : "▶"} {time}
-        </button>
+        <span className="source-times">
+          {refs.map(([, time, ref], n) => {
+            const index = Number(ref);
+            return (
+              <button
+                key={n}
+                type="button"
+                className="daily-link"
+                aria-label={"Реплика " + time}
+                title={"Реплика #" + ref + " · v" + version}
+                aria-pressed={player.playing === index}
+                onClick={() => player.play(version, index)}
+              >
+                {player.playing === index ? "■" : "▶"} {time}
+              </button>
+            );
+          })}
+        </span>
         <span>
-          {label !== "Проверить" && <strong>{label} · </strong>}
-          {quote}
+          {daily && daily[1] !== "Проверить" && <strong>{daily[1]} · </strong>}
+          {daily?.[2] ?? match[2]}
         </span>
       </div>
     );

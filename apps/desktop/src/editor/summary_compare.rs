@@ -233,14 +233,8 @@ pub(crate) async fn summary_compare(
 #[derive(Serialize)]
 pub(crate) struct Sources {
     editor: Editor,
-    cited: Option<u32>,
+    references: Vec<u32>,
     matches: Vec<u32>,
-}
-
-fn citation(text: &str) -> Option<(&str, u32)> {
-    let (time, rest) = text.strip_prefix("- [")?.split_once(" · #")?;
-    let (index, _) = rest.split_once("] ")?;
-    Some((time, index.parse().ok()?))
 }
 
 fn sources(db: &LibrarySnapshot, id: &str, key: &str, line: usize) -> Result<Sources, String> {
@@ -251,16 +245,15 @@ fn sources(db: &LibrarySnapshot, id: &str, key: &str, line: usize) -> Result<Sou
     if a.source_fingerprint.as_deref() != Some(&body_fingerprint(&editor.body)) {
         return Err(STALE.into());
     }
-    let cited = citation(text).and_then(|(time, index)| {
-        editor
-            .rows
-            .iter()
-            .find(|r| {
-                let t = r.start / 1000;
-                r.index == index && time == format!("{:02}:{:02}", t / 60, t % 60)
-            })
-            .map(|r| r.index)
-    });
+    let starts = editor.rows.iter().map(|r| (r.index, r.start)).collect();
+    let (references, _) = crate::summaries::evidence::references(text, &starts)?;
+    if !references.is_empty() {
+        return Ok(Sources {
+            editor,
+            references,
+            matches: vec![],
+        });
+    }
     let query = words(text);
     let mut ranked: Vec<_> = editor
         .rows
@@ -271,13 +264,13 @@ fn sources(db: &LibrarySnapshot, id: &str, key: &str, line: usize) -> Result<Sou
                 .intersection(&tokens)
                 .map(|w| if w.is_ascii() { 3 } else { 1 })
                 .sum::<usize>();
-            (score > 0 && Some(r.index) != cited).then_some((std::cmp::Reverse(score), r.index))
+            (score > 0).then_some((std::cmp::Reverse(score), r.index))
         })
         .collect();
     ranked.sort();
     Ok(Sources {
         editor,
-        cited,
+        references,
         matches: ranked.into_iter().map(|(_, i)| i).collect(),
     })
 }
@@ -374,10 +367,11 @@ mod tests {
         assert!(sources(&db, "a", "old1", 0).is_err());
         assert!(sources(&db, "other", "1", 0).is_err());
         let result = sources(&db, "a", "1", 0).unwrap();
-        assert_eq!(result.cited, Some(0));
+        assert_eq!(result.references, [0]);
+        assert!(result.matches.is_empty());
         assert_eq!(result.editor.rows[0].text, "Airflow 1");
         assert!(!result.editor.rows[0].audio);
-        assert_eq!(sources(&db, "a", "2", 1).unwrap().cited, None);
+        assert!(sources(&db, "a", "2", 1).is_err());
         assert_eq!(sources(&db, "a", "2", 2).unwrap().matches, [0]);
         assert!(sources(&db, "a", "2", 3).unwrap().matches.is_empty());
     }
@@ -426,8 +420,11 @@ mod tests {
                 let v = src.editor.version;
                 assert_eq!(Some(v), doc.source_version);
                 let mut found = 0;
-                for r in src.editor.rows.iter().filter(|r| r.text.contains(term)) {
-                    assert!(src.matches.contains(&r.index));
+                for r in src.editor.rows.iter().filter(|r| {
+                    r.text.contains(term)
+                        && (src.references.is_empty() || src.references.contains(&r.index))
+                }) {
+                    assert!(src.matches.contains(&r.index) || src.references.contains(&r.index));
                     assert!(r.audio);
                     let bytes = super::super::audio(&db, &id, v, r.index).unwrap();
                     assert!(bytes.len() > 4);
@@ -437,6 +434,62 @@ mod tests {
                 assert!(found > 0);
             }
             println!("v{:?} verified {:?}", doc.source_version, seen);
+        }
+    }
+
+    #[test]
+    #[ignore = "Явно выбранная запись и итоги со ссылками. Без вывода текста."]
+    fn checked_summary_audio() {
+        let env = |name| std::env::var(name).unwrap();
+        let db = snapshot(std::path::Path::new(&env("MEETINGRAFT_CHECK_ROOT"))).unwrap();
+        let id = db
+            .meetings()
+            .unwrap()
+            .into_iter()
+            .find(|m| m.started_at_ms == env("CHECK_STARTED").parse::<u64>().unwrap())
+            .unwrap()
+            .id;
+        let items = db.artifacts(&id).unwrap();
+        let doc = items
+            .iter()
+            .rev()
+            .find(|a| {
+                a.kind == ArtifactKind::Brief
+                    && a.source_version == Some(env("CHECK_VERSION").parse().unwrap())
+            })
+            .unwrap();
+        let mut points = 0;
+        let mut checked = BTreeSet::new();
+        let mut mentions = BTreeSet::new();
+        let terms = env("CHECK_TERMS").to_lowercase();
+        for (line, text) in doc.body_markdown.lines().enumerate() {
+            if text.is_empty() || text.starts_with('#') {
+                continue;
+            }
+            let src = sources(&db, &id, &doc.id, line).unwrap();
+            assert!(src.matches.is_empty() && !src.references.is_empty());
+            points += 1;
+            for index in &src.references {
+                let r = src.editor.rows.iter().find(|r| r.index == *index).unwrap();
+                assert!(r.audio);
+                let bytes = super::super::audio(&db, &id, src.editor.version, *index).unwrap();
+                assert!(bytes.len() > 4 && bytes[4..].iter().any(|b| *b != 0));
+                checked.insert(*index);
+                for term in terms.split(',') {
+                    if text.to_lowercase().contains(term) && r.text.to_lowercase().contains(term) {
+                        mentions.insert((term, r.start));
+                    }
+                }
+            }
+        }
+        println!(
+            "points {points} audio {} times {:?}",
+            checked.len(),
+            mentions.iter().map(|(_, ms)| ms).collect::<Vec<_>>()
+        );
+        assert!(points > 0);
+        for term in terms.split(',') {
+            assert!(mentions.iter().any(|(t, _)| *t == term))
         }
     }
 }
